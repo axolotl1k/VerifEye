@@ -57,6 +57,28 @@ void Error_Handler(void);
 /* USER CODE END EFP */
 
 /* Private defines -----------------------------------------------------------*/
+#define LED_PASS_Pin GPIO_PIN_0
+#define LED_PASS_GPIO_Port GPIOF
+#define LED_BUSY_Pin GPIO_PIN_1
+#define LED_BUSY_GPIO_Port GPIOF
+#define LED_ALARM_Pin GPIO_PIN_2
+#define LED_ALARM_GPIO_Port GPIOF
+#define BTN_TRIG_Pin GPIO_PIN_13
+#define BTN_TRIG_GPIO_Port GPIOF
+#define BTN_TRIG_EXTI_IRQn EXTI15_10_IRQn
+#define BTN_MODE_Pin GPIO_PIN_14
+#define BTN_MODE_GPIO_Port GPIOF
+#define BTN_MODE_EXTI_IRQn EXTI15_10_IRQn
+#define FLASH_CS_Pin GPIO_PIN_12
+#define FLASH_CS_GPIO_Port GPIOB
+#define LED_WHITE_Pin GPIO_PIN_12
+#define LED_WHITE_GPIO_Port GPIOD
+#define CAM_RESET_Pin GPIO_PIN_10
+#define CAM_RESET_GPIO_Port GPIOG
+#define CAM_PWDN_Pin GPIO_PIN_11
+#define CAM_PWDN_GPIO_Port GPIOG
+#define SERVO_PWM_Pin GPIO_PIN_4
+#define SERVO_PWM_GPIO_Port GPIOB
 
 /* USER CODE BEGIN Private defines */
 
