@@ -22,6 +22,8 @@
 /* Private includes ----------------------------------------------------------*/
 /* USER CODE BEGIN Includes */
 
+#include <stdio.h>
+
 /* USER CODE END Includes */
 
 /* Private typedef -----------------------------------------------------------*/
@@ -94,17 +96,19 @@ int main(void)
     MX_GPIO_Init();
     MX_USART3_UART_Init();
     /* USER CODE BEGIN 2 */
-    const char hello[] = "hello from STM32\r\n";
-    HAL_UART_Transmit(&huart3, (uint8_t *)hello, sizeof(hello) - 1, HAL_MAX_DELAY);
+
+    printf("hello from STM32\r\n");
+    fflush(stdout);
+
     /* USER CODE END 2 */
 
     /* Infinite loop */
     /* USER CODE BEGIN WHILE */
     while (1)
     {
-        const char tick[] = "tick\r\n";
-        HAL_UART_Transmit(&huart3, (uint8_t *)tick, sizeof(tick) - 1, HAL_MAX_DELAY);
         HAL_Delay(1000);
+        printf("tick %lu\r\n", (unsigned long)(HAL_GetTick() / 1000U));
+        fflush(stdout);
         /* USER CODE END WHILE */
 
         /* USER CODE BEGIN 3 */
@@ -206,6 +210,17 @@ static void MX_GPIO_Init(void)
 }
 
 /* USER CODE BEGIN 4 */
+
+int _write(int file, char* data, int len)
+{
+    (void)file;
+    if (HAL_UART_Transmit(&huart3, (uint8_t*)data, (uint16_t)len,
+                          HAL_MAX_DELAY) != HAL_OK)
+    {
+        return -1;
+    }
+    return len;
+}
 
 /* USER CODE END 4 */
 
