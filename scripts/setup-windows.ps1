@@ -1,4 +1,4 @@
-$ErrorActionPreference = 'Stop'
+﻿$ErrorActionPreference = 'Stop'
 
 Write-Host '=== Налаштування STM32-утиліт для Windows ===' -ForegroundColor Cyan
 
