@@ -1,16 +1,21 @@
 #include "app.h"
+
 #include "servo.h"
-#include "platform_servo.h"
 #include "photoresistor.h"
-#include "platform_adc.h"
 #include "button.h"
+#include "backlight.h"
+
+#include "platform_servo.h"
+#include "platform_adc.h"
 #include "platform_buttons.h"
 #include "platform_leds.h"
+#include "platform_backlight.h"
 
 #include <stdio.h>
 
 static servo_t servo;
 static photoresistor_t photoresistor;
+static backlight_t backlight;
 
 static button_t trigger_button;
 static button_t mode_button;
@@ -24,6 +29,24 @@ bool app_init(void)
     }
 
     if (!photoresistor_init(&photoresistor, platform_adc_read_raw, 3300U))
+    {
+        return false;
+    }
+
+    if (!backlight_init(
+            &backlight,
+            platform_backlight_set_pulse_ticks,
+            platform_backlight_get_period_ticks()))
+    {
+        return false;
+    }
+
+    if (!backlight_set_percent(&backlight, 25U))
+    {
+        return false;
+    }
+
+    if (!platform_backlight_start())
     {
         return false;
     }
@@ -42,7 +65,10 @@ void app_process(uint32_t now_ms)
 {
     static uint32_t last_photo_ms;
     static uint32_t last_led_ms;
+    static uint32_t last_backlight_ms;
+
     static uint8_t led_step;
+    static bool backlight_high;
 
     const bool trigger_pressed = platform_trigger_is_pressed();
     const bool mode_pressed = platform_mode_is_pressed();
@@ -103,5 +129,25 @@ void app_process(uint32_t now_ms)
         fflush(stdout);
 
         led_step = (uint8_t)((led_step + 1U) % 4U);
+    }
+
+    if ((uint32_t)(now_ms - last_backlight_ms) >= 2000U)
+    {
+        last_backlight_ms = now_ms;
+        backlight_high = !backlight_high;
+
+        const uint8_t percent = backlight_high ? 75U : 25U;
+
+        if (backlight_set_percent(&backlight, percent))
+        {
+            printf("device=backlight status=OK duty_percent=%u\r\n",
+                   (unsigned int)percent);
+        }
+        else
+        {
+            printf("device=backlight status=ERROR\r\n");
+        }
+
+        fflush(stdout);
     }
 }
