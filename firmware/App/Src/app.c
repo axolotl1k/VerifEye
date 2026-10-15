@@ -5,6 +5,7 @@
 #include "platform_adc.h"
 #include "button.h"
 #include "platform_buttons.h"
+#include "platform_leds.h"
 
 #include <stdio.h>
 
@@ -32,12 +33,16 @@ bool app_init(void)
         return false;
     }
 
+    platform_leds_set(false, false, false);
+
     return platform_servo_start();
 }
 
 void app_process(uint32_t now_ms)
 {
     static uint32_t last_photo_ms;
+    static uint32_t last_led_ms;
+    static uint8_t led_step;
 
     const bool trigger_pressed = platform_trigger_is_pressed();
     const bool mode_pressed = platform_mode_is_pressed();
@@ -84,5 +89,19 @@ void app_process(uint32_t now_ms)
         }
 
         fflush(stdout);
+    }
+
+    if ((uint32_t)(now_ms - last_led_ms) >= 1000U)
+    {
+        last_led_ms = now_ms;
+
+        platform_leds_set(led_step == 0U,
+                          led_step == 1U,
+                          led_step == 2U);
+
+        printf("device=led test_step=%u\r\n", (unsigned int)led_step);
+        fflush(stdout);
+
+        led_step = (uint8_t)((led_step + 1U) % 4U);
     }
 }
