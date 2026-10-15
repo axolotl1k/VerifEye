@@ -1,0 +1,42 @@
+IMAGE ?= stm32-build
+BIN   ?= firmware/build/firmware.bin
+BAUD  ?= 115200
+
+ifeq ($(OS),Windows_NT)
+    USER_FLAG :=
+    PORT      ?= COM3
+    ST_FLASH  ?= st-flash
+    MONITOR   ?= python -m serial.tools.miniterm $(PORT) $(BAUD)
+else
+    USER_FLAG := --user $(shell id -u):$(shell id -g)
+    PORT      ?= /dev/ttyACM0
+    ST_FLASH  ?= st-flash
+    MONITOR   ?= picocom -b $(BAUD) --imap lfcrlf $(PORT)
+endif
+
+.PHONY: all build flash monitor clean help
+
+all: build
+
+build:
+	docker run --rm -v $(CURDIR):/workspace -w /workspace \
+	   $(USER_FLAG) $(IMAGE) \
+	   make -C firmware all
+
+flash:
+	$(ST_FLASH) --reset write $(BIN) 0x08000000
+
+monitor:
+	$(MONITOR)
+
+clean:
+	docker run --rm -v $(CURDIR):/workspace -w /workspace \
+	   $(USER_FLAG) $(IMAGE) \
+	   make -C firmware clean
+
+help:
+	@echo "Доступні команди:"
+	@echo "  make build    - скомпілювати прошивку всередині Docker-образу $(IMAGE)"
+	@echo "  make flash    - прошити $(BIN) на STM32 за адресою 0x08000000"
+	@echo "  make monitor  - відкрити UART монітор на порту $(PORT)"
+	@echo "  make clean    - очистити директорію збірки firmware/build"
