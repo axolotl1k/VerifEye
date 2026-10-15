@@ -3,11 +3,17 @@
 #include "platform_servo.h"
 #include "photoresistor.h"
 #include "platform_adc.h"
+#include "button.h"
+#include "platform_buttons.h"
 
 #include <stdio.h>
 
 static servo_t servo;
 static photoresistor_t photoresistor;
+
+static button_t trigger_button;
+static button_t mode_button;
+static bool buttons_initialized;
 
 bool app_init(void)
 {
@@ -29,21 +35,54 @@ bool app_init(void)
     return platform_servo_start();
 }
 
-void app_process(void)
+void app_process(uint32_t now_ms)
 {
-    uint16_t raw;
-    uint16_t voltage_mv;
+    static uint32_t last_photo_ms;
 
-    if (photoresistor_read(&photoresistor, &raw, &voltage_mv))
+    const bool trigger_pressed = platform_trigger_is_pressed();
+    const bool mode_pressed = platform_mode_is_pressed();
+
+    if (!buttons_initialized)
     {
-        printf("device=photoresistor status=OK raw=%u voltage_mv=%u\r\n",
-               (unsigned int)raw,
-               (unsigned int)voltage_mv);
+        button_init(&trigger_button, trigger_pressed, now_ms, 30U);
+        button_init(&mode_button, mode_pressed, now_ms, 30U);
+        buttons_initialized = true;
     }
     else
     {
-        printf("device=photoresistor status=ERROR\r\n");
+        if (button_update(&trigger_button, trigger_pressed, now_ms))
+        {
+            printf("device=button name=trigger event=pressed\r\n");
+            fflush(stdout);
+        }
+
+        if (button_update(&mode_button, mode_pressed, now_ms))
+        {
+            printf("device=button name=mode event=pressed\r\n");
+            fflush(stdout);
+        }
     }
 
-    fflush(stdout);
+    if ((uint32_t)(now_ms - last_photo_ms) >= 200U)
+    {
+        last_photo_ms = now_ms;
+
+        uint16_t raw;
+        uint16_t voltage_mv;
+
+        if (photoresistor_read(&photoresistor, &raw, &voltage_mv))
+        {
+            printf(
+                "device=photoresistor status=OK raw=%u voltage_mv=%u\r\n",
+                (unsigned int)raw,
+                (unsigned int)voltage_mv
+            );
+        }
+        else
+        {
+            printf("device=photoresistor status=ERROR\r\n");
+        }
+
+        fflush(stdout);
+    }
 }
