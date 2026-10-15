@@ -1,8 +1,7 @@
 # Власні файли проєкту
-C_SOURCES += \
-Platform/Src/platform_servo.c \
-Devices/Src/servo.c \
-App/Src/app.c
+C_SOURCES += $(wildcard Platform/Src/*.c)
+C_SOURCES += $(wildcard Devices/Src/*.c)
+C_SOURCES += $(wildcard App/Src/*.c)
 
 # Шляхи до власних заголовків
 C_INCLUDES += \

@@ -124,9 +124,8 @@ int main(void)
     /* USER CODE BEGIN WHILE */
     while (1)
     {
-        HAL_Delay(1000);
-        printf("tick %lu\r\n", (unsigned long)(HAL_GetTick() / 1000U));
-        fflush(stdout);
+        app_process();
+        HAL_Delay(200);
         /* USER CODE END WHILE */
 
         /* USER CODE BEGIN 3 */
