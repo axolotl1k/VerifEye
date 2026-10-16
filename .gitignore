@@ -1,4 +1,5 @@
 firmware/build/
+tests/build/
 *.elf
 *.bin
 *.hex
