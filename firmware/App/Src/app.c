@@ -14,6 +14,7 @@
 #include "main.h"
 #include "i2c.h"
 #include "spi.h"
+#include "usart.h"
 
 #include <stdio.h>
 #include <stdint.h>
@@ -36,6 +37,13 @@
 #define W25Q64_EXPECTED_JEDEC_ID   (0xEF4017U)
 #define FLASH_TEST_SECTOR_ADDR     (0x7F0000U)
 
+#define U2_LINE_MAX_LEN 128
+
+static uint8_t u2_rx_byte = 0;
+static char u2_line_buf[U2_LINE_MAX_LEN];
+static uint16_t u2_line_pos = 0;
+static volatile bool u2_line_ready = false;
+
 static servo_t servo;
 static photoresistor_t photoresistor;
 static backlight_t backlight;
@@ -45,6 +53,30 @@ static button_t mode_button;
 static bool buttons_initialized;
 
 static bool camera_online;
+
+void HAL_UART_RxCpltCallback(UART_HandleTypeDef *huart)
+{
+    if (huart->Instance == USART2)
+    {
+        if (u2_rx_byte == '\r' || u2_rx_byte == '\n')
+        {
+            if (u2_line_pos > 0)
+            {
+                u2_line_buf[u2_line_pos] = '\0';
+                u2_line_ready = true;
+            }
+        }
+        else
+        {
+            if (u2_line_pos < (U2_LINE_MAX_LEN - 1))
+            {
+                u2_line_buf[u2_line_pos++] = (char)u2_rx_byte;
+            }
+        }
+
+        HAL_UART_Receive_IT(&huart2, &u2_rx_byte, 1);
+    }
+}
 
 static inline void flash_cs_low(void)
 {
@@ -84,7 +116,10 @@ static bool flash_wait_busy(uint32_t timeout_ms)
         HAL_SPI_TransmitReceive(&hspi2, tx, rx, 2, 50);
         flash_cs_high();
 
-        if ((rx[1] & 0x01) == 0) return true;
+        if ((rx[1] & 0x01) == 0)
+        {
+            return true;
+        }
         HAL_Delay(1);
         timeout_ms--;
     }
@@ -238,10 +273,21 @@ bool app_init(void)
     uint32_t flash_id = 0;
     bool flash_ok = flash_run_self_test(&flash_id);
 
-    printf("\r\n=== BRINGUP: CAMERA & FLASH ===\r\n");
-    printf(" [I2C1] Camera OV5640  : %s (ID: 0x%04X)\r\n", camera_online ? "READY" : "ERROR", cam_id);
-    printf(" [SPI2] Flash W25Q64JV : %s (ID: 0x%06lX)\r\n", flash_ok ? "PASSED" : "FAILED", (unsigned long)flash_id);
-    printf("===============================\r\n\r\n");
+    HAL_UART_Receive_IT(&huart2, &u2_rx_byte, 1);
+
+    printf("\r\n");
+    printf("====================================================\r\n");
+    printf("           VerifEye Embedded Core (STM32F767)       \r\n");
+    printf("                  Hello from STM32                  \r\n");
+    printf("====================================================\r\n");
+    printf(" [I2C1] Camera OV5640   : %s (ID: 0x%04X)\r\n",
+           camera_online ? "READY" : "ERROR", cam_id);
+    printf(" [SPI2] Flash W25Q64JV  : %s (ID: 0x%06lX)\r\n",
+           flash_ok ? "PASSED" : "FAILED", (unsigned long)flash_id);
+    printf(" [UART] USART2 (FTDI)   : READY (115200 8N1)\r\n");
+    printf(" [UART] USART3 (ST-LINK): CONNECTED\r\n");
+    printf("====================================================\r\n");
+    printf(" System initialized successfully. Running scheduler...\r\n\r\n");
     fflush(stdout);
 
     return platform_servo_start();
@@ -277,6 +323,22 @@ void app_process(uint32_t now_ms)
         }
     }
 
+    if (u2_line_ready)
+    {
+        printf("\r\n+--------------------------------------------------+\r\n");
+        printf("| [USART2 RX] %-36s |\r\n", u2_line_buf);
+        printf("+--------------------------------------------------+\r\n");
+        fflush(stdout);
+
+        char echo_prefix[] = "STM32 Received: ";
+        HAL_UART_Transmit(&huart2, (uint8_t *)echo_prefix, strlen(echo_prefix), 50);
+        HAL_UART_Transmit(&huart2, (uint8_t *)u2_line_buf, strlen(u2_line_buf), 50);
+        HAL_UART_Transmit(&huart2, (uint8_t *)"\r\n", 2, 50);
+
+        u2_line_pos = 0;
+        u2_line_ready = false;
+    }
+
     if ((uint32_t)(now_ms - last_status_block_ms) >= 2000U)
     {
         last_status_block_ms = now_ms;
@@ -284,11 +346,12 @@ void app_process(uint32_t now_ms)
         platform_leds_set(led_step == 0U, led_step == 1U, led_step == 2U);
 
         backlight_high = !backlight_high;
-        backlight_set_percent(&backlight, backlight_high ? 75U : 25U);
+        const uint8_t percent = backlight_high ? 75U : 25U;
+        backlight_set_percent(&backlight, percent);
 
         uint16_t photo_raw = 0;
         uint16_t photo_mv = 0;
-        photoresistor_read(&photoresistor, &photo_raw, &photo_mv);
+        bool photo_ok = photoresistor_read(&photoresistor, &photo_raw, &photo_mv);
 
         uint16_t cam_id = 0;
         bool cam_ok = camera_read_chip_id(&cam_id);
@@ -296,9 +359,30 @@ void app_process(uint32_t now_ms)
         uint32_t flash_id = 0;
         bool flash_ok = flash_read_jedec_id(&flash_id);
 
-        printf("[T=%lu ms] Camera: %s (0x%04X) | Flash: %s (0x%06lX) | Light: %u mV\r\n",
-               (unsigned long)now_ms, cam_ok ? "OK" : "ERR", cam_id,
-               flash_ok ? "OK" : "ERR", (unsigned long)flash_id, photo_mv);
+        printf("\r\n=== [SYSTEM STATUS REPORT | T=%lu ms] ===\r\n", (unsigned long)now_ms);
+
+        if (photo_ok) {
+            printf("  ADC Photo  : OK (Raw: %u | %u mV)\r\n", photo_raw, photo_mv);
+        } else {
+            printf("  ADC Photo  : ERROR\r\n");
+        }
+
+        printf("  Backlight  : OK (Duty: %u%%)\r\n", percent);
+        printf("  Test LED   : Step %u\r\n", led_step);
+
+        if (cam_ok) {
+            printf("  Camera I2C : OK (Chip ID: 0x%04X)\r\n", cam_id);
+        } else {
+            printf("  Camera I2C : TIMEOUT\r\n");
+        }
+
+        if (flash_ok) {
+            printf("  Flash SPI  : OK (JEDEC: 0x%06lX)\r\n", (unsigned long)flash_id);
+        } else {
+            printf("  Flash SPI  : TIMEOUT\r\n");
+        }
+
+        printf("==========================================\r\n");
         fflush(stdout);
 
         led_step = (uint8_t)((led_step + 1U) % 4U);
