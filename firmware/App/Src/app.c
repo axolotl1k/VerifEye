@@ -138,28 +138,25 @@ bool app_init(void)
     const bool uart_ok = platform_uart_start();
     const bool servo_ok = platform_servo_start();
 
-    printf("\r\n=== VerifEye bring-up ===\r\n");
-
-    printf("device=camera status=%s id=%04X check=chip_id\r\n",
-           camera_ok ? "OK" : "ERROR",
-           (unsigned int)cam_id);
-
-    printf("device=flash status=%s id=%06lX check=write_read\r\n",
-           flash_ok ? "OK" : "ERROR",
-           (unsigned long)flash_id);
-
-    printf("device=uart2 status=%s check=rx_start\r\n",
+    printf("\r\n============================================================\r\n");
+    printf("                 VerifEye - STARTUP SELF-TEST                \r\n");
+    printf("============================================================\r\n");
+    printf(" Camera    | status=%-5s id=0x%04X check=chip_id\r\n",
+           camera_ok ? "OK" : "ERROR", (unsigned int)cam_id);
+    printf(" Flash     | status=%-5s id=0x%06lX check=write_read\r\n",
+           flash_ok ? "OK" : "ERROR", (unsigned long)flash_id);
+    printf(" UART2     | status=%-5s check=rx_start baud=115200\r\n",
            uart_ok ? "OK" : "ERROR");
-
-    printf("device=servo status=%s check=pwm_start\r\n",
+    printf(" Servo     | status=%-5s check=pwm_start target_deg=90\r\n",
            servo_ok ? "OK" : "ERROR");
-
-    printf("bringup status=%s\r\n",
+    printf("------------------------------------------------------------\r\n");
+    printf(" Bring-up  | status=%s\r\n",
            camera_ok && flash_ok && uart_ok && servo_ok
                ? "OK" : "ERROR");
+    printf("============================================================\r\n\r\n");
 
     fflush(stdout);
-    
+
     return servo_ok;
 }
 
@@ -182,13 +179,13 @@ void app_process(uint32_t now_ms)
     {
         if (button_update(&trigger_button, trigger_pressed, now_ms))
         {
-            printf("device=button name=trigger event=pressed\r\n");
+            printf("\r\n[BUTTON] name=trigger event=pressed\r\n");
             fflush(stdout);
         }
 
         if (button_update(&mode_button, mode_pressed, now_ms))
         {
-            printf("device=button name=mode event=pressed\r\n");
+            printf("\r\n[BUTTON] name=mode event=pressed\r\n");
             fflush(stdout);
         }
     }
@@ -197,7 +194,7 @@ void app_process(uint32_t now_ms)
 
     if (platform_uart_read_line(line, sizeof(line)))
     {
-        printf("device=uart2 event=line text=%s\r\n", line);
+        printf("\r\n[UART2 RX] %s\r\n", line);
         fflush(stdout);
 
         bool echo_ok = platform_uart_write("STM32 Received: ");
@@ -214,7 +211,7 @@ void app_process(uint32_t now_ms)
 
         if (!echo_ok)
         {
-            printf("device=uart2 status=ERROR check=echo_tx\r\n");
+            printf("[UART2 TX] status=ERROR check=echo_tx\r\n");
             fflush(stdout);
         }
     }
@@ -247,27 +244,33 @@ void app_process(uint32_t now_ms)
         const bool flash_ok = w25q64_read_id(&flash, &flash_id) &&
                               flash_id == W25Q64_EXPECTED_JEDEC_ID;
 
-        printf("status time_ms=%lu\r\n", (unsigned long)now_ms);
+        static const char *const led_names[] = {
+            "PASS", "BUSY", "ALARM", "ALL_OFF"
+        };
 
-        printf("device=photoresistor status=%s raw=%u voltage_mv=%u\r\n",
-               photo_ok ? "OK" : "ERROR",
-               (unsigned int)photo_raw,
-               (unsigned int)photo_mv);
+        printf("\r\n=== SYSTEM STATUS | time_ms=%lu ===\r\n",
+               (unsigned long)now_ms);
+        printf(" Camera    | status=%-5s id=0x%04X check=chip_id\r\n",
+               camera_ok ? "OK" : "ERROR", (unsigned int)cam_id);
+        printf(" Flash     | status=%-5s id=0x%06lX check=chip_id\r\n",
+               flash_ok ? "OK" : "ERROR", (unsigned long)flash_id);
 
-        printf("device=backlight status=%s duty_percent=%u\r\n",
-               backlight_ok ? "OK" : "ERROR",
-               (unsigned int)percent);
+        if (photo_ok)
+        {
+            printf(" Photo ADC | status=OK    raw=%u voltage_mv=%u\r\n",
+                   (unsigned int)photo_raw, (unsigned int)photo_mv);
+        }
+        else
+        {
+            printf(" Photo ADC | status=ERROR raw=NA voltage_mv=NA\r\n");
+        }
 
-        printf("device=led test_step=%u\r\n",
-               (unsigned int)led_step);
-
-        printf("device=camera status=%s id=%04X check=chip_id\r\n",
-               camera_ok ? "OK" : "ERROR",
-               (unsigned int)cam_id);
-
-        printf("device=flash status=%s id=%06lX check=chip_id\r\n",
-               flash_ok ? "OK" : "ERROR",
-               (unsigned long)flash_id);
+        printf(" Backlight | status=%-5s duty_percent=%u\r\n",
+               backlight_ok ? "OK" : "ERROR", (unsigned int)percent);
+        printf(" Servo     | target_deg=90 check=command_only\r\n");
+        printf(" LED       | step=%u output=%s\r\n",
+               (unsigned int)led_step, led_names[led_step]);
+        printf("============================================================\r\n");
 
         fflush(stdout);
 
