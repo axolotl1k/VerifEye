@@ -13,16 +13,28 @@
 
 #include "main.h"
 #include "i2c.h"
+#include "spi.h"
 
 #include <stdio.h>
 #include <stdint.h>
 #include <stdbool.h>
+#include <string.h>
 
 #define OV5640_SCCB_ADDR_7BIT      (0x3CU)
 #define OV5640_I2C_ADDR_HAL        (OV5640_SCCB_ADDR_7BIT << 1)
 #define OV5640_CHIP_ID             (0x5640U)
 #define OV5640_REG_CHIP_ID_HIGH    (0x300AU)
 #define OV5640_REG_CHIP_ID_LOW     (0x300BU)
+
+#define W25Q64_CMD_JEDEC_ID        (0x9FU)
+#define W25Q64_CMD_READ_STATUS_1   (0x05U)
+#define W25Q64_CMD_WRITE_ENABLE    (0x06U)
+#define W25Q64_CMD_SECTOR_ERASE    (0x20U)
+#define W25Q64_CMD_PAGE_PROGRAM    (0x02U)
+#define W25Q64_CMD_READ_DATA       (0x03U)
+
+#define W25Q64_EXPECTED_JEDEC_ID   (0xEF4017U)
+#define FLASH_TEST_SECTOR_ADDR     (0x7F0000U)
 
 static servo_t servo;
 static photoresistor_t photoresistor;
@@ -33,6 +45,146 @@ static button_t mode_button;
 static bool buttons_initialized;
 
 static bool camera_online;
+
+static inline void flash_cs_low(void)
+{
+    HAL_GPIO_WritePin(GPIOB, GPIO_PIN_12, GPIO_PIN_RESET);
+}
+
+static inline void flash_cs_high(void)
+{
+    HAL_GPIO_WritePin(GPIOB, GPIO_PIN_12, GPIO_PIN_SET);
+}
+
+static bool flash_read_jedec_id(uint32_t *out_id)
+{
+    if (!out_id) return false;
+
+    uint8_t tx[4] = { W25Q64_CMD_JEDEC_ID, 0xFF, 0xFF, 0xFF };
+    uint8_t rx[4] = { 0 };
+
+    flash_cs_low();
+    HAL_StatusTypeDef status = HAL_SPI_TransmitReceive(&hspi2, tx, rx, 4, 100);
+    flash_cs_high();
+
+    if (status != HAL_OK) return false;
+
+    *out_id = ((uint32_t)rx[1] << 16) | ((uint32_t)rx[2] << 8) | (uint32_t)rx[3];
+    return true;
+}
+
+static bool flash_wait_busy(uint32_t timeout_ms)
+{
+    uint8_t tx[2] = { W25Q64_CMD_READ_STATUS_1, 0xFF };
+    uint8_t rx[2] = { 0 };
+
+    while (timeout_ms > 0)
+    {
+        flash_cs_low();
+        HAL_SPI_TransmitReceive(&hspi2, tx, rx, 2, 50);
+        flash_cs_high();
+
+        if ((rx[1] & 0x01) == 0) return true;
+        HAL_Delay(1);
+        timeout_ms--;
+    }
+    return false;
+}
+
+static bool flash_write_enable(void)
+{
+    uint8_t cmd = W25Q64_CMD_WRITE_ENABLE;
+    flash_cs_low();
+    HAL_StatusTypeDef status = HAL_SPI_Transmit(&hspi2, &cmd, 1, 50);
+    flash_cs_high();
+    return (status == HAL_OK);
+}
+
+static bool flash_erase_sector(uint32_t addr)
+{
+    if (!flash_write_enable()) return false;
+
+    uint8_t tx[4] = {
+        W25Q64_CMD_SECTOR_ERASE,
+        (uint8_t)((addr >> 16) & 0xFF),
+        (uint8_t)((addr >> 8) & 0xFF),
+        (uint8_t)(addr & 0xFF)
+    };
+
+    flash_cs_low();
+    HAL_StatusTypeDef status = HAL_SPI_Transmit(&hspi2, tx, 4, 100);
+    flash_cs_high();
+
+    if (status != HAL_OK) return false;
+    return flash_wait_busy(400);
+}
+
+static bool flash_program_page(uint32_t addr, const uint8_t *data, size_t len)
+{
+    if (!data || len == 0 || len > 256) return false;
+    if (!flash_write_enable()) return false;
+
+    uint8_t header[4] = {
+        W25Q64_CMD_PAGE_PROGRAM,
+        (uint8_t)((addr >> 16) & 0xFF),
+        (uint8_t)((addr >> 8) & 0xFF),
+        (uint8_t)(addr & 0xFF)
+    };
+
+    flash_cs_low();
+    HAL_StatusTypeDef status = HAL_SPI_Transmit(&hspi2, header, 4, 50);
+    if (status == HAL_OK) {
+        status = HAL_SPI_Transmit(&hspi2, (uint8_t *)data, (uint16_t)len, 100);
+    }
+    flash_cs_high();
+
+    if (status != HAL_OK) return false;
+    return flash_wait_busy(10);
+}
+
+static bool flash_read_data(uint32_t addr, uint8_t *data, size_t len)
+{
+    if (!data || len == 0) return false;
+
+    uint8_t header[4] = {
+        W25Q64_CMD_READ_DATA,
+        (uint8_t)((addr >> 16) & 0xFF),
+        (uint8_t)((addr >> 8) & 0xFF),
+        (uint8_t)(addr & 0xFF)
+    };
+
+    flash_cs_low();
+    HAL_StatusTypeDef status = HAL_SPI_Transmit(&hspi2, header, 4, 50);
+    if (status == HAL_OK) {
+        status = HAL_SPI_Receive(&hspi2, data, (uint16_t)len, 100);
+    }
+    flash_cs_high();
+
+    return (status == HAL_OK);
+}
+
+static bool flash_run_self_test(uint32_t *out_id)
+{
+    uint32_t id = 0;
+    if (!flash_read_jedec_id(&id) || id != W25Q64_EXPECTED_JEDEC_ID)
+    {
+        if (out_id) *out_id = id;
+        return false;
+    }
+    if (out_id) *out_id = id;
+
+    if (!flash_erase_sector(FLASH_TEST_SECTOR_ADDR)) return false;
+
+    uint8_t pattern_tx[8] = { 0xDE, 0xAD, 0xBE, 0xEF, 0x01, 0x02, 0x03, 0x04 };
+    if (!flash_program_page(FLASH_TEST_SECTOR_ADDR, pattern_tx, sizeof(pattern_tx))) return false;
+
+    uint8_t pattern_rx[8] = { 0 };
+    if (!flash_read_data(FLASH_TEST_SECTOR_ADDR, pattern_rx, sizeof(pattern_rx))) return false;
+
+    if (memcmp(pattern_tx, pattern_rx, sizeof(pattern_tx)) != 0) return false;
+
+    return true;
+}
 
 static void camera_hw_powerup(void)
 {
@@ -68,6 +220,8 @@ static bool camera_read_chip_id(uint16_t *out_id)
 
 bool app_init(void)
 {
+    flash_cs_high();
+
     if (!servo_init(&servo, platform_servo_set_pulse_us)) return false;
     if (!photoresistor_init(&photoresistor, platform_adc_read_raw, 3300U)) return false;
     if (!backlight_init(&backlight, platform_backlight_set_pulse_ticks, platform_backlight_get_period_ticks())) return false;
@@ -81,9 +235,13 @@ bool app_init(void)
     uint16_t cam_id = 0;
     camera_online = (camera_read_chip_id(&cam_id) && (cam_id == OV5640_CHIP_ID));
 
-    printf("\r\n=== CAMERA BRINGUP ===\r\n");
-    printf(" [I2C1] Camera OV5640: %s (ID: 0x%04X)\r\n", camera_online ? "READY" : "ERROR", cam_id);
-    printf("======================\r\n\r\n");
+    uint32_t flash_id = 0;
+    bool flash_ok = flash_run_self_test(&flash_id);
+
+    printf("\r\n=== BRINGUP: CAMERA & FLASH ===\r\n");
+    printf(" [I2C1] Camera OV5640  : %s (ID: 0x%04X)\r\n", camera_online ? "READY" : "ERROR", cam_id);
+    printf(" [SPI2] Flash W25Q64JV : %s (ID: 0x%06lX)\r\n", flash_ok ? "PASSED" : "FAILED", (unsigned long)flash_id);
+    printf("===============================\r\n\r\n");
     fflush(stdout);
 
     return platform_servo_start();
@@ -135,8 +293,12 @@ void app_process(uint32_t now_ms)
         uint16_t cam_id = 0;
         bool cam_ok = camera_read_chip_id(&cam_id);
 
-        printf("[T=%lu ms] Camera: %s (ID: 0x%04X) | Light: %u mV\r\n",
-               (unsigned long)now_ms, cam_ok ? "OK" : "ERR", cam_id, photo_mv);
+        uint32_t flash_id = 0;
+        bool flash_ok = flash_read_jedec_id(&flash_id);
+
+        printf("[T=%lu ms] Camera: %s (0x%04X) | Flash: %s (0x%06lX) | Light: %u mV\r\n",
+               (unsigned long)now_ms, cam_ok ? "OK" : "ERR", cam_id,
+               flash_ok ? "OK" : "ERR", (unsigned long)flash_id, photo_mv);
         fflush(stdout);
 
         led_step = (uint8_t)((led_step + 1U) % 4U);
