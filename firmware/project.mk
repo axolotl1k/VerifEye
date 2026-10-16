@@ -1,10 +1,18 @@
-# Власні файли проєкту
-C_SOURCES += $(wildcard Platform/Src/*.c)
-C_SOURCES += $(wildcard Devices/Src/*.c)
-C_SOURCES += $(wildcard App/Src/*.c)
+# Custom source files. Kept outside the CubeMX-generated Makefile.
+.DEFAULT_GOAL := all
 
-# Шляхи до власних заголовків
+OWN_C_SOURCES := $(wildcard Platform/Src/*.c) \
+                 $(wildcard Devices/Src/*.c) \
+                 $(wildcard App/Src/*.c)
+
+C_SOURCES += $(OWN_C_SOURCES)
+
 C_INCLUDES += \
 -IPlatform/Inc \
 -IDevices/Inc \
 -IApp/Inc
+
+# Only project-owned code gets extra warnings and warnings-as-errors.
+OWN_OBJECTS := $(addprefix $(BUILD_DIR)/,$(notdir $(OWN_C_SOURCES:.c=.o)))
+$(OWN_OBJECTS): private CFLAGS += -Wall -Wextra -Werror
+$(OWN_OBJECTS): project.mk

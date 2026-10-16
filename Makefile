@@ -43,3 +43,13 @@ help:
 
 # Host-side tests and coverage
 include tests/targets.mk
+
+# Static dependency check.
+.PHONY: check-architecture
+ifeq ($(OS),Windows_NT)
+ARCH_PYTHON ?= python
+else
+ARCH_PYTHON ?= python3
+endif
+check-architecture:
+	$(ARCH_PYTHON) scripts/check_architecture.py
