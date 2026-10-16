@@ -25,6 +25,5 @@ typedef struct {
 
 bool ov5640_init(ov5640_t *dev, const ov5640_ops_t *ops);
 bool ov5640_read_id(ov5640_t *dev, uint16_t *id);
-bool ov5640_configure_qvga_rgb565(ov5640_t *dev);
 
 #endif
