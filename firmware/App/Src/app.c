@@ -5,6 +5,7 @@
 #include "button.h"
 #include "backlight.h"
 #include "w25q64.h"
+#include "ov5640.h"
 
 #include "platform_servo.h"
 #include "platform_adc.h"
@@ -12,21 +13,15 @@
 #include "platform_leds.h"
 #include "platform_backlight.h"
 #include "platform_flash.h"
+#include "platform_camera.h"
 
 #include "main.h"
-#include "i2c.h"
 #include "usart.h"
 
 #include <stdio.h>
 #include <stdint.h>
 #include <stdbool.h>
 #include <string.h>
-
-#define OV5640_SCCB_ADDR_7BIT      (0x3CU)
-#define OV5640_I2C_ADDR_HAL        (OV5640_SCCB_ADDR_7BIT << 1)
-#define OV5640_CHIP_ID             (0x5640U)
-#define OV5640_REG_CHIP_ID_HIGH    (0x300AU)
-#define OV5640_REG_CHIP_ID_LOW     (0x300BU)
 
 #define W25Q64_EXPECTED_JEDEC_ID   (0xEF4017U)
 #define FLASH_TEST_SECTOR_ADDR     (0x7F0000U)
@@ -42,6 +37,7 @@ static servo_t servo;
 static photoresistor_t photoresistor;
 static backlight_t backlight;
 static w25q64_t flash;
+static ov5640_t camera;
 
 static button_t trigger_button;
 static button_t mode_button;
@@ -120,57 +116,14 @@ static bool flash_run_self_test(uint32_t *out_id)
     return memcmp(pattern_tx, pattern_rx, sizeof(pattern_tx)) == 0;
 }
 
-static void camera_hw_powerup(void)
-{
-    HAL_GPIO_WritePin(CAM_PWDN_GPIO_Port, CAM_PWDN_Pin,
-                      GPIO_PIN_RESET);
-    HAL_Delay(10U);
-
-    HAL_GPIO_WritePin(CAM_RESET_GPIO_Port, CAM_RESET_Pin,
-                      GPIO_PIN_RESET);
-    HAL_Delay(20U);
-
-    HAL_GPIO_WritePin(CAM_RESET_GPIO_Port, CAM_RESET_Pin,
-                      GPIO_PIN_SET);
-    HAL_Delay(30U);
-}
-
-static bool camera_read_chip_id(uint16_t *out_id)
-{
-    if (out_id == NULL)
-    {
-        return false;
-    }
-
-    uint8_t high = 0U;
-    uint8_t low = 0U;
-
-    if (HAL_I2C_Mem_Read(&hi2c1,
-                         OV5640_I2C_ADDR_HAL,
-                         OV5640_REG_CHIP_ID_HIGH,
-                         I2C_MEMADD_SIZE_16BIT,
-                         &high, 1U, 100U) != HAL_OK)
-    {
-        return false;
-    }
-
-    if (HAL_I2C_Mem_Read(&hi2c1,
-                         OV5640_I2C_ADDR_HAL,
-                         OV5640_REG_CHIP_ID_LOW,
-                         I2C_MEMADD_SIZE_16BIT,
-                         &low, 1U, 100U) != HAL_OK)
-    {
-        return false;
-    }
-
-    *out_id = ((uint16_t)high << 8) | low;
-
-    return true;
-}
-
 bool app_init(void)
 {
     if (!w25q64_init(&flash, platform_flash_get_ops()))
+    {
+        return false;
+    }
+
+    if (!ov5640_init(&camera, platform_camera_get_ops()))
     {
         return false;
     }
@@ -211,10 +164,10 @@ bool app_init(void)
 
     platform_leds_set(false, false, false);
 
-    camera_hw_powerup();
+    platform_camera_power_on();
 
     uint16_t cam_id = 0U;
-    camera_online = camera_read_chip_id(&cam_id) &&
+    camera_online = ov5640_read_id(&camera, &cam_id) &&
                     cam_id == OV5640_CHIP_ID;
 
     uint32_t flash_id = 0U;
@@ -287,10 +240,6 @@ void app_process(uint32_t now_ms)
         }
     }
 
-    /*
-     * Поточна реалізація UART ще потребує окремого виправлення:
-     * callback і основний цикл використовують спільний буфер.
-     */
     if (u2_line_ready)
     {
         printf("\r\n+--------------------------------------------------+\r\n");
@@ -340,7 +289,7 @@ void app_process(uint32_t now_ms)
             photoresistor_read(&photoresistor, &photo_raw, &photo_mv);
 
         uint16_t cam_id = 0U;
-        const bool cam_ok = camera_read_chip_id(&cam_id) &&
+        const bool cam_ok = ov5640_read_id(&camera, &cam_id) &&
                             cam_id == OV5640_CHIP_ID;
 
         uint32_t flash_id = 0U;
