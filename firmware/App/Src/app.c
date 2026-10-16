@@ -14,24 +14,13 @@
 #include "platform_backlight.h"
 #include "platform_flash.h"
 #include "platform_camera.h"
-
-#include "main.h"
-#include "usart.h"
+#include "platform_uart.h"
 
 #include <stdio.h>
-#include <stdint.h>
-#include <stdbool.h>
 #include <string.h>
 
-#define W25Q64_EXPECTED_JEDEC_ID   (0xEF4017U)
-#define FLASH_TEST_SECTOR_ADDR     (0x7F0000U)
-
-#define U2_LINE_MAX_LEN 128
-
-static uint8_t u2_rx_byte;
-static char u2_line_buf[U2_LINE_MAX_LEN];
-static uint16_t u2_line_pos;
-static volatile bool u2_line_ready;
+#define W25Q64_EXPECTED_JEDEC_ID (0xEF4017U)
+#define FLASH_TEST_SECTOR_ADDR   (0x7F0000U)
 
 static servo_t servo;
 static photoresistor_t photoresistor;
@@ -43,36 +32,9 @@ static button_t trigger_button;
 static button_t mode_button;
 static bool buttons_initialized;
 
-static bool camera_online;
-
-void HAL_UART_RxCpltCallback(UART_HandleTypeDef *huart)
-{
-    if (huart->Instance == USART2)
-    {
-        if (u2_rx_byte == '\r' || u2_rx_byte == '\n')
-        {
-            if (u2_line_pos > 0U)
-            {
-                u2_line_buf[u2_line_pos] = '\0';
-                u2_line_ready = true;
-            }
-        }
-        else
-        {
-            if (u2_line_pos < (U2_LINE_MAX_LEN - 1U))
-            {
-                u2_line_buf[u2_line_pos++] = (char)u2_rx_byte;
-            }
-        }
-
-        HAL_UART_Receive_IT(&huart2, &u2_rx_byte, 1U);
-    }
-}
-
 static bool flash_run_self_test(uint32_t *out_id)
 {
     uint32_t id = 0U;
-
     const bool id_read = w25q64_read_id(&flash, &id);
 
     if (out_id != NULL)
@@ -167,47 +129,38 @@ bool app_init(void)
     platform_camera_power_on();
 
     uint16_t cam_id = 0U;
-    camera_online = ov5640_read_id(&camera, &cam_id) &&
-                    cam_id == OV5640_CHIP_ID;
+    const bool camera_ok = ov5640_read_id(&camera, &cam_id) &&
+                           cam_id == OV5640_CHIP_ID;
 
     uint32_t flash_id = 0U;
     const bool flash_ok = flash_run_self_test(&flash_id);
 
-    const bool uart_ok =
-        HAL_UART_Receive_IT(&huart2, &u2_rx_byte, 1U) == HAL_OK;
+    const bool uart_ok = platform_uart_start();
+    const bool servo_ok = platform_servo_start();
 
-    printf("\r\n");
-    printf("====================================================\r\n");
-    printf("           VerifEye Embedded Core (STM32F767)       \r\n");
-    printf("                  Hello from STM32                  \r\n");
-    printf("====================================================\r\n");
+    printf("\r\n=== VerifEye bring-up ===\r\n");
 
-    printf(" [I2C1] Camera OV5640   : %s (ID: 0x%04X)\r\n",
-           camera_online ? "READY" : "ERROR",
+    printf("device=camera status=%s id=%04X check=chip_id\r\n",
+           camera_ok ? "OK" : "ERROR",
            (unsigned int)cam_id);
 
-    printf(" [SPI2] Flash W25Q64JV  : %s (ID: 0x%06lX)\r\n",
-           flash_ok ? "PASSED" : "FAILED",
+    printf("device=flash status=%s id=%06lX check=write_read\r\n",
+           flash_ok ? "OK" : "ERROR",
            (unsigned long)flash_id);
 
-    printf(" [UART] USART2 (FTDI)   : %s (115200 8N1)\r\n",
-           uart_ok ? "RX STARTED" : "ERROR");
+    printf("device=uart2 status=%s check=rx_start\r\n",
+           uart_ok ? "OK" : "ERROR");
 
-    printf(" [UART] USART3 (ST-LINK): DIAGNOSTIC OUTPUT\r\n");
-    printf("====================================================\r\n");
+    printf("device=servo status=%s check=pwm_start\r\n",
+           servo_ok ? "OK" : "ERROR");
 
-    if (camera_online && flash_ok && uart_ok)
-    {
-        printf(" Bring-up checks passed. Starting application loop.\r\n\r\n");
-    }
-    else
-    {
-        printf(" Bring-up completed with device errors.\r\n\r\n");
-    }
+    printf("bringup status=%s\r\n",
+           camera_ok && flash_ok && uart_ok && servo_ok
+               ? "OK" : "ERROR");
 
     fflush(stdout);
-
-    return platform_servo_start();
+    
+    return servo_ok;
 }
 
 void app_process(uint32_t now_ms)
@@ -229,43 +182,41 @@ void app_process(uint32_t now_ms)
     {
         if (button_update(&trigger_button, trigger_pressed, now_ms))
         {
-            printf("\r\n[EVENT] Button Trigger PRESSED\r\n");
+            printf("device=button name=trigger event=pressed\r\n");
             fflush(stdout);
         }
 
         if (button_update(&mode_button, mode_pressed, now_ms))
         {
-            printf("\r\n[EVENT] Button Mode PRESSED\r\n");
+            printf("device=button name=mode event=pressed\r\n");
             fflush(stdout);
         }
     }
 
-    if (u2_line_ready)
+    char line[PLATFORM_UART_LINE_CAPACITY];
+
+    if (platform_uart_read_line(line, sizeof(line)))
     {
-        printf("\r\n+--------------------------------------------------+\r\n");
-        printf("| [USART2 RX] %-36s |\r\n", u2_line_buf);
-        printf("+--------------------------------------------------+\r\n");
+        printf("device=uart2 event=line text=%s\r\n", line);
         fflush(stdout);
 
-        const char echo_prefix[] = "STM32 Received: ";
+        bool echo_ok = platform_uart_write("STM32 Received: ");
 
-        HAL_UART_Transmit(&huart2,
-                          (uint8_t *)echo_prefix,
-                          (uint16_t)strlen(echo_prefix),
-                          50U);
+        if (echo_ok)
+        {
+            echo_ok = platform_uart_write(line);
+        }
 
-        HAL_UART_Transmit(&huart2,
-                          (uint8_t *)u2_line_buf,
-                          (uint16_t)strlen(u2_line_buf),
-                          50U);
+        if (echo_ok)
+        {
+            echo_ok = platform_uart_write("\r\n");
+        }
 
-        HAL_UART_Transmit(&huart2,
-                          (uint8_t *)"\r\n",
-                          2U,
-                          50U);
-
-        u2_line_pos = 0U;
-        u2_line_ready = false;
+        if (!echo_ok)
+        {
+            printf("device=uart2 status=ERROR check=echo_tx\r\n");
+            fflush(stdout);
+        }
     }
 
     if ((uint32_t)(now_ms - last_status_block_ms) >= 2000U)
@@ -289,57 +240,35 @@ void app_process(uint32_t now_ms)
             photoresistor_read(&photoresistor, &photo_raw, &photo_mv);
 
         uint16_t cam_id = 0U;
-        const bool cam_ok = ov5640_read_id(&camera, &cam_id) &&
-                            cam_id == OV5640_CHIP_ID;
+        const bool camera_ok = ov5640_read_id(&camera, &cam_id) &&
+                               cam_id == OV5640_CHIP_ID;
 
         uint32_t flash_id = 0U;
         const bool flash_ok = w25q64_read_id(&flash, &flash_id) &&
                               flash_id == W25Q64_EXPECTED_JEDEC_ID;
 
-        printf("\r\n=== [SYSTEM STATUS REPORT | T=%lu ms] ===\r\n",
-               (unsigned long)now_ms);
+        printf("status time_ms=%lu\r\n", (unsigned long)now_ms);
 
-        if (photo_ok)
-        {
-            printf("  ADC Photo  : OK (Raw: %u | %u mV)\r\n",
-                   (unsigned int)photo_raw,
-                   (unsigned int)photo_mv);
-        }
-        else
-        {
-            printf("  ADC Photo  : ERROR\r\n");
-        }
+        printf("device=photoresistor status=%s raw=%u voltage_mv=%u\r\n",
+               photo_ok ? "OK" : "ERROR",
+               (unsigned int)photo_raw,
+               (unsigned int)photo_mv);
 
-        printf("  Backlight  : %s (Duty: %u%%)\r\n",
+        printf("device=backlight status=%s duty_percent=%u\r\n",
                backlight_ok ? "OK" : "ERROR",
                (unsigned int)percent);
 
-        printf("  Test LED   : Step %u\r\n",
+        printf("device=led test_step=%u\r\n",
                (unsigned int)led_step);
 
-        if (cam_ok)
-        {
-            printf("  Camera I2C : OK (Chip ID: 0x%04X)\r\n",
-                   (unsigned int)cam_id);
-        }
-        else
-        {
-            printf("  Camera I2C : ERROR (Chip ID: 0x%04X)\r\n",
-                   (unsigned int)cam_id);
-        }
+        printf("device=camera status=%s id=%04X check=chip_id\r\n",
+               camera_ok ? "OK" : "ERROR",
+               (unsigned int)cam_id);
 
-        if (flash_ok)
-        {
-            printf("  Flash SPI  : OK (JEDEC: 0x%06lX)\r\n",
-                   (unsigned long)flash_id);
-        }
-        else
-        {
-            printf("  Flash SPI  : ERROR (JEDEC: 0x%06lX)\r\n",
-                   (unsigned long)flash_id);
-        }
+        printf("device=flash status=%s id=%06lX check=chip_id\r\n",
+               flash_ok ? "OK" : "ERROR",
+               (unsigned long)flash_id);
 
-        printf("==========================================\r\n");
         fflush(stdout);
 
         led_step = (uint8_t)((led_step + 1U) % 4U);
