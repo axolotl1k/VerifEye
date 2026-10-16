@@ -165,6 +165,7 @@ void app_process(uint32_t now_ms)
     static uint32_t last_status_block_ms;
     static uint8_t led_step;
     static bool backlight_high;
+    static bool servo_high;
 
     const bool trigger_pressed = platform_trigger_is_pressed();
     const bool mode_pressed = platform_mode_is_pressed();
@@ -220,6 +221,10 @@ void app_process(uint32_t now_ms)
     {
         last_status_block_ms = now_ms;
 
+        servo_high = !servo_high;
+        const uint16_t angle = servo_high ? 45U : 135U;
+        const bool servo_ok = servo_set_angle(&servo, angle);
+
         platform_leds_set(led_step == 0U,
                           led_step == 1U,
                           led_step == 2U);
@@ -267,7 +272,8 @@ void app_process(uint32_t now_ms)
 
         printf(" Backlight | status=%-5s duty_percent=%u\r\n",
                backlight_ok ? "OK" : "ERROR", (unsigned int)percent);
-        printf(" Servo     | target_deg=90 check=command_only\r\n");
+        printf(" Servo     | status=%-5s target_deg=%u check=command_only\r\n",
+               servo_ok ? "OK" : "ERROR", (unsigned int)angle);
         printf(" LED       | step=%u output=%s\r\n",
                (unsigned int)led_step, led_names[led_step]);
         printf("============================================================\r\n");
