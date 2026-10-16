@@ -1,0 +1,26 @@
+#ifndef APP_FAKES_H
+#define APP_FAKES_H
+#include <stdbool.h>
+#include <stdint.h>
+#include <stddef.h>
+#include <stdio.h>
+enum app_failure {
+    FAIL_NONE, FAIL_FLASH_INIT, FAIL_CAMERA_INIT, FAIL_SERVO_INIT,
+    FAIL_PHOTO_INIT, FAIL_BACKLIGHT_INIT, FAIL_BRIGHTNESS,
+    FAIL_BACKLIGHT_START, FAIL_ANGLE, FAIL_SERVO_START,
+    FAIL_FLASH_ID_READ, FAIL_FLASH_ID_VALUE, FAIL_ERASE, FAIL_PROGRAM,
+    FAIL_READ, FAIL_COMPARE, FAIL_CAMERA_READ, FAIL_CAMERA_ID, FAIL_UART_START
+};
+extern enum app_failure app_failure;
+extern char app_log[32768];
+extern unsigned app_adc_reads, app_flash_reads, app_camera_reads, app_led_calls;
+extern uint16_t app_angle;
+extern uint8_t app_percent;
+extern bool app_trigger, app_mode, app_photo_ok, app_echo_ok;
+extern char app_uart_line[128], app_uart_output[1024];
+extern unsigned app_uart_write_calls, app_uart_fail_at;
+void app_fakes_reset(void);
+void app_log_clear(void);
+int test_printf(const char *format, ...);
+int test_fflush(FILE *stream);
+#endif
