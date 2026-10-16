@@ -63,6 +63,8 @@ void Error_Handler(void);
 #define LED_BUSY_GPIO_Port GPIOF
 #define LED_ALARM_Pin GPIO_PIN_2
 #define LED_ALARM_GPIO_Port GPIOF
+#define ADC_TRACE_Pin GPIO_PIN_12
+#define ADC_TRACE_GPIO_Port GPIOF
 #define BTN_TRIG_Pin GPIO_PIN_13
 #define BTN_TRIG_GPIO_Port GPIOF
 #define BTN_TRIG_EXTI_IRQn EXTI15_10_IRQn
