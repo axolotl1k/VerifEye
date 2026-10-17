@@ -1,3 +1,9 @@
+[General]
+decode_signals=1
+generated_signals=0
+views=1
+meta_objs=0
+
 [D0]
 name=D0
 enabled=true
@@ -54,18 +60,12 @@ color=4285878395
 conversion_type=0
 conv_options=0
 
-[General]
-decode_signals=0
-generated_signals=0
-views=1
-meta_objs=0
-
 [view0]
-scale=1.4133276215022497e-5
-v_offset=-545
-splitter_state=@ByteArray(\0\0\0\xff\0\0\0\x1\0\0\0\x2\0\0\0I\0\0\t\xb0\x1\0\0\0\x1\x1\0\0\0\x1\0)
+scale=0.00014157635090937347
+v_offset=-521
+splitter_state=@ByteArray(\0\0\0\xff\0\0\0\x1\0\0\0\x2\0\0\0I\0\0\b-\x1\0\0\0\x1\x1\0\0\0\x1\0)
 segment_display_mode=1
-offset=22 serialization::archive 14 0 0 0 0 7532662 18766028 70382037 39060082 67541270 64471899 -8 0 0 6
+offset=22 serialization::archive 14 0 0 0 0 8947354 74993513 20005575 84316946 52420137 49247559 -8 1 0 6
 zero_offset=22 serialization::archive 14 0 0 0 0 0 0 0 0 0 0 0 0 0 6
 D0\trace_height=38
 D1\trace_height=38
@@ -75,3 +75,27 @@ D4\trace_height=38
 D5\trace_height=38
 D6\trace_height=38
 D7\trace_height=38
+
+[decode_signal0]
+name=PWM
+enabled=true
+color=4281510450
+conversion_type=0
+conv_options=0
+decoders=1
+decoder0\id=pwm
+decoder0\visible=true
+decoder0\options=1
+decoder0\option0\name=polarity
+decoder0\option0\value=@ByteArray(active-high\0)
+decoder0\option0\type=s
+decoder0\row0\visible=true
+decoder0\row1\visible=true
+decoder0\row2\visible=true
+decoder0\ann_class0\visible=true
+decoder0\ann_class1\visible=true
+decoder0\ann_class2\visible=true
+channels=1
+channel0\name=Data
+channel0\initial_pin_state=2
+channel0\assigned_signal_name=D0

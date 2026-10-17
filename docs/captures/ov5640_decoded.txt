@@ -1,0 +1,78 @@
+329-340 I²C: Bits: 0
+340-352 I²C: Bits: 1
+352-363 I²C: Bits: 1
+363-374 I²C: Bits: 1
+374-385 I²C: Bits: 1
+385-396 I²C: Bits: 0
+396-407 I²C: Bits: 0
+407-418 I²C: Bits: 1
+429-440 I²C: Bits: 0
+440-451 I²C: Bits: 1
+451-462 I²C: Bits: 0
+462-473 I²C: Bits: 1
+473-485 I²C: Bits: 0
+485-496 I²C: Bits: 1
+496-507 I²C: Bits: 1
+507-518 I²C: Bits: 0
+557-568 I²C: Bits: 0
+568-579 I²C: Bits: 1
+579-590 I²C: Bits: 1
+590-601 I²C: Bits: 1
+601-612 I²C: Bits: 1
+612-623 I²C: Bits: 0
+623-634 I²C: Bits: 0
+634-645 I²C: Bits: 0
+657-668 I²C: Bits: 0
+668-679 I²C: Bits: 0
+679-690 I²C: Bits: 1
+690-701 I²C: Bits: 1
+701-712 I²C: Bits: 0
+712-723 I²C: Bits: 0
+723-734 I²C: Bits: 0
+734-745 I²C: Bits: 0
+756-767 I²C: Bits: 0
+767-778 I²C: Bits: 0
+778-790 I²C: Bits: 0
+790-801 I²C: Bits: 0
+801-812 I²C: Bits: 1
+812-823 I²C: Bits: 0
+823-834 I²C: Bits: 1
+834-845 I²C: Bits: 1
+876-887 I²C: Bits: 0
+887-898 I²C: Bits: 1
+898-909 I²C: Bits: 1
+909-920 I²C: Bits: 1
+920-931 I²C: Bits: 1
+931-942 I²C: Bits: 0
+942-953 I²C: Bits: 0
+953-964 I²C: Bits: 1
+976-987 I²C: Bits: 0
+987-998 I²C: Bits: 1
+998-1009 I²C: Bits: 0
+1009-1020 I²C: Bits: 0
+1020-1031 I²C: Bits: 0
+1031-1042 I²C: Bits: 0
+1042-1053 I²C: Bits: 0
+1053-1064 I²C: Bits: 0
+329-407 I²C: Address/data: Address read: 79
+319-319 I²C: Address/data: Start
+407-418 I²C: Address/data: Read
+418-429 I²C: Address/data: ACK
+429-518 I²C: Address/data: Data read: 56
+518-529 I²C: Address/data: NACK
+532-532 I²C: Address/data: Stop
+546-546 I²C: Address/data: Start
+557-634 I²C: Address/data: Address write: 78
+634-645 I²C: Address/data: Write
+646-657 I²C: Address/data: ACK
+657-745 I²C: Address/data: Data write: 30
+745-756 I²C: Address/data: ACK
+756-845 I²C: Address/data: Data write: 0B
+845-856 I²C: Address/data: ACK
+865-865 I²C: Address/data: Start repeat
+876-953 I²C: Address/data: Address read: 79
+953-964 I²C: Address/data: Read
+965-976 I²C: Address/data: ACK
+976-1064 I²C: Address/data: Data read: 40
+1064-1075 I²C: Address/data: NACK
+1079-1079 I²C: Address/data: Stop
