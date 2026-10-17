@@ -23,4 +23,6 @@ void app_fakes_reset(void);
 void app_log_clear(void);
 int test_printf(const char *format, ...);
 int test_fflush(FILE *stream);
+void app_button_edge(bool mode, bool pressed, uint32_t now_ms);
+
 #endif

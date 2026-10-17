@@ -54,21 +54,23 @@ static void test_app_reports_device_errors_without_stopping_other_checks(void)
     }
 }
 
-static void test_app_polling_events_echo_and_periodic_bringup(void)
+static void test_app_interrupt_events_echo_and_periodic_bringup(void)
 {
     TEST_ASSERT_TRUE(app_init());
     app_log_clear();
     app_process(0U);
-    app_trigger = true;
-    app_mode = true;
+    app_button_edge(false, true, 1U);
+    app_button_edge(true, true, 1U);
     app_process(10U);
+    TEST_ASSERT_EQUAL_STRING("", app_log);
+    app_process(31U);
     expect_log("name=trigger event=pressed");
     expect_log("name=mode event=pressed");
     app_log_clear();
-    app_process(15U);
+    app_process(32U);
     TEST_ASSERT_EQUAL_STRING("", app_log);
     strcpy(app_uart_line, "hello");
-    app_process(20U);
+    app_process(33U);
     expect_log("[UART2 RX] hello");
     TEST_ASSERT_EQUAL_STRING("STM32 Received: hello\r\n", app_uart_output);
     for (unsigned n = 1U; n <= 3U; n++)
@@ -77,7 +79,7 @@ static void test_app_polling_events_echo_and_periodic_bringup(void)
         app_uart_fail_at = n;
         strcpy(app_uart_line, "fail");
         app_log_clear();
-        app_process(20U + n);
+        app_process(33U + n);
         expect_log("[UART2 TX] status=ERROR");
     }
     app_uart_fail_at = 0;
@@ -127,6 +129,6 @@ int main(void)
     RUN_TEST(test_app_initializes_and_reports_verified_checks);
     RUN_TEST(test_app_rejects_failed_initialization);
     RUN_TEST(test_app_reports_device_errors_without_stopping_other_checks);
-    RUN_TEST(test_app_polling_events_echo_and_periodic_bringup);
+    RUN_TEST(test_app_interrupt_events_echo_and_periodic_bringup);
     return UNITY_END();
 }

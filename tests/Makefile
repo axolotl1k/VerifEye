@@ -13,7 +13,8 @@ HOST_LDFLAGS := --coverage
 DRIVER_SOURCES := $(wildcard firmware/Devices/Src/*.c)
 DRIVER_TEST_SOURCES := tests/test_main.c tests/test_servo.c tests/test_backlight.c tests/test_photoresistor.c tests/test_button.c tests/test_camera.c tests/test_flash.c tests/support/fake_flash.c
 DRIVER_OBJECTS := $(patsubst %.c,$(HOST_BUILD)/%.o,$(DRIVER_SOURCES) $(DRIVER_TEST_SOURCES))
-APP_OBJECTS := $(HOST_BUILD)/firmware/App/Src/app.o $(HOST_BUILD)/tests/test_app.o $(HOST_BUILD)/tests/support/app_fakes.o
+APP_OBJECTS := $(HOST_BUILD)/firmware/Devices/Src/button.o $(HOST_BUILD)/firmware/App/Src/app.o $(HOST_BUILD)/tests/test_app.o $(HOST_BUILD)/tests/support/app_fakes.o
+BUTTON_EXTI_OBJECTS := $(HOST_BUILD)/firmware/Platform/Src/platform_buttons.o $(HOST_BUILD)/tests/test_button_exti.o $(HOST_BUILD)/firmware/Devices/Src/button.o
 UNITY_OBJECT := $(HOST_BUILD)/unity.o
 .PHONY: test coverage clean-host check-unity
 check-unity:
@@ -31,10 +32,14 @@ $(HOST_BUILD)/test_devices: $(DRIVER_OBJECTS) $(UNITY_OBJECT)
 	$(HOST_CC) $^ $(HOST_LDFLAGS) -o $@
 $(HOST_BUILD)/test_app: $(APP_OBJECTS) $(UNITY_OBJECT)
 	$(HOST_CC) $^ $(HOST_LDFLAGS) -o $@
-test: check-unity $(HOST_BUILD)/test_devices $(HOST_BUILD)/test_app
+$(HOST_BUILD)/firmware/Platform/Src/platform_buttons.o $(HOST_BUILD)/tests/test_button_exti.o: HOST_CPPFLAGS += -Itests/support/buttons_hal
+$(HOST_BUILD)/test_button_exti: $(BUTTON_EXTI_OBJECTS) $(UNITY_OBJECT)
+	$(HOST_CC) $^ $(HOST_LDFLAGS) -o $@
+test: check-unity $(HOST_BUILD)/test_devices $(HOST_BUILD)/test_app $(HOST_BUILD)/test_button_exti
 	@python3 -c "from pathlib import Path; [p.unlink() for p in Path('$(HOST_BUILD)').rglob('*.gcda')]"
 	./$(HOST_BUILD)/test_devices
 	./$(HOST_BUILD)/test_app
+	./$(HOST_BUILD)/test_button_exti
 coverage: test
 	@mkdir -p $(COVERAGE_DIR)
 	$(GCOVR) --root . --gcov-executable $(HOST_GCOV) $(HOST_BUILD) \
@@ -52,4 +57,4 @@ coverage: test
 	    --fail-under-line $(COVERAGE_MIN_LINES) --fail-under-branch $(COVERAGE_MIN_BRANCHES) --print-summary
 clean-host:
 	python3 -c "import shutil; shutil.rmtree('$(HOST_BUILD)', ignore_errors=True)"
--include $(DRIVER_OBJECTS:.o=.d) $(APP_OBJECTS:.o=.d)
+-include $(DRIVER_OBJECTS:.o=.d) $(APP_OBJECTS:.o=.d) $(BUTTON_EXTI_OBJECTS:.o=.d)

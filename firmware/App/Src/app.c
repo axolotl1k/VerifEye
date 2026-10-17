@@ -30,7 +30,6 @@ static ov5640_t camera;
 
 static button_t trigger_button;
 static button_t mode_button;
-static bool buttons_initialized;
 
 static bool flash_run_self_test(uint32_t *out_id)
 {
@@ -157,6 +156,11 @@ bool app_init(void)
 
     fflush(stdout);
 
+    platform_button_event_t trigger, mode;
+    platform_buttons_init(&trigger, &mode);
+    button_init(&trigger_button, trigger.pressed, trigger.changed_at_ms, 30U);
+    button_init(&mode_button, mode.pressed, mode.changed_at_ms, 30U);
+
     return servo_ok;
 }
 
@@ -167,28 +171,25 @@ void app_process(uint32_t now_ms)
     static bool backlight_high;
     static bool servo_high;
 
-    const bool trigger_pressed = platform_trigger_is_pressed();
-    const bool mode_pressed = platform_mode_is_pressed();
-
-    if (!buttons_initialized)
+    platform_button_event_t trigger, mode;
+    platform_buttons_take_events(&trigger, &mode);
+    if (trigger.changed)
     {
-        button_init(&trigger_button, trigger_pressed, now_ms, 30U);
-        button_init(&mode_button, mode_pressed, now_ms, 30U);
-        buttons_initialized = true;
+        button_on_edge(&trigger_button, trigger.pressed, trigger.changed_at_ms);
     }
-    else
+    if (mode.changed)
     {
-        if (button_update(&trigger_button, trigger_pressed, now_ms))
-        {
-            printf("\r\n[BUTTON] name=trigger event=pressed\r\n");
-            fflush(stdout);
-        }
-
-        if (button_update(&mode_button, mode_pressed, now_ms))
-        {
-            printf("\r\n[BUTTON] name=mode event=pressed\r\n");
-            fflush(stdout);
-        }
+        button_on_edge(&mode_button, mode.pressed, mode.changed_at_ms);
+    }
+    if (button_process(&trigger_button, now_ms))
+    {
+        printf("\r\n[BUTTON] name=trigger event=pressed\r\n");
+        fflush(stdout);
+    }
+    if (button_process(&mode_button, now_ms))
+    {
+        printf("\r\n[BUTTON] name=mode event=pressed\r\n");
+        fflush(stdout);
     }
 
     char line[PLATFORM_UART_LINE_CAPACITY];

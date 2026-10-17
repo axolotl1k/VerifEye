@@ -118,24 +118,31 @@ bool platform_backlight_start(void) { return app_failure != FAIL_BACKLIGHT_START
 uint32_t platform_backlight_get_period_ticks(void) { return 1001; }
 void platform_backlight_set_pulse_ticks(uint32_t v) { (void)v; }
 
-void button_init(button_t* d,bool pressed, uint32_t now, uint32_t debounce)
+static platform_button_event_t trigger_event, mode_event;
+
+void platform_buttons_init(platform_button_event_t *trigger,
+                           platform_button_event_t *mode)
 {
-    d->stable = pressed;
-    d->candidate = pressed;
-    d->changed_at_ms = now;
-    d->debounce_ms = debounce;
+    trigger_event = (platform_button_event_t){false, app_trigger, 0U};
+    mode_event = (platform_button_event_t){false, app_mode, 0U};
+    *trigger = trigger_event;
+    *mode = mode_event;
 }
 
-bool button_update(button_t* d,bool pressed, uint32_t now)
+void app_button_edge(bool mode, bool pressed, uint32_t now_ms)
 {
-    (void)now;
-    bool event = pressed && !d->stable;
-    d->stable = pressed;
-    return event;
+    platform_button_event_t *event = mode ? &mode_event : &trigger_event;
+    *event = (platform_button_event_t){true, pressed, now_ms};
 }
 
-bool platform_trigger_is_pressed(void) { return app_trigger; }
-bool platform_mode_is_pressed(void) { return app_mode; }
+void platform_buttons_take_events(platform_button_event_t *trigger,
+                                  platform_button_event_t *mode)
+{
+    *trigger = trigger_event;
+    *mode = mode_event;
+    trigger_event.changed = false;
+    mode_event.changed = false;
+}
 
 void platform_leds_set(bool pass,bool busy,bool alarm)
 {
