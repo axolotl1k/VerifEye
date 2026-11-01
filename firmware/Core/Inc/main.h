@@ -63,6 +63,8 @@ void Error_Handler(void);
 #define LED_BUSY_GPIO_Port GPIOF
 #define LED_ALARM_Pin GPIO_PIN_2
 #define LED_ALARM_GPIO_Port GPIOF
+#define ADC_TRACE_Pin GPIO_PIN_12
+#define ADC_TRACE_GPIO_Port GPIOF
 #define BTN_TRIG_Pin GPIO_PIN_13
 #define BTN_TRIG_GPIO_Port GPIOF
 #define BTN_TRIG_EXTI_IRQn EXTI15_10_IRQn
@@ -74,9 +76,9 @@ void Error_Handler(void);
 #define LED_WHITE_Pin GPIO_PIN_12
 #define LED_WHITE_GPIO_Port GPIOD
 #define CAM_RESET_Pin GPIO_PIN_10
-#define CAM_RESET_GPIO_Port GPIOG
+#define CAM_RESET_GPIO_Port GPIOC
 #define CAM_PWDN_Pin GPIO_PIN_11
-#define CAM_PWDN_GPIO_Port GPIOG
+#define CAM_PWDN_GPIO_Port GPIOC
 #define SERVO_PWM_Pin GPIO_PIN_4
 #define SERVO_PWM_GPIO_Port GPIOB
 

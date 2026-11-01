@@ -30,6 +30,7 @@
 /* Private includes ----------------------------------------------------------*/
 /* USER CODE BEGIN Includes */
 
+#include "app.h"
 #include <stdio.h>
 
 /* USER CODE END Includes */
@@ -110,7 +111,11 @@ int main(void)
   MX_TIM4_Init();
   /* USER CODE BEGIN 2 */
 
-    printf("hello from STM32\r\n");
+    if (!app_init())
+    {
+        Error_Handler();
+    }
+
     fflush(stdout);
 
   /* USER CODE END 2 */
@@ -119,9 +124,8 @@ int main(void)
   /* USER CODE BEGIN WHILE */
     while (1)
     {
-        HAL_Delay(1000);
-        printf("tick %lu\r\n", (unsigned long)(HAL_GetTick() / 1000U));
-        fflush(stdout);
+        app_process(HAL_GetTick());
+        HAL_Delay(5);
     /* USER CODE END WHILE */
 
     /* USER CODE BEGIN 3 */

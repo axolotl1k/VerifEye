@@ -1,0 +1,42 @@
+name: Firmware and host tests
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  checks:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - name: Checkout source and Unity
+        uses: actions/checkout@v4
+        with:
+          submodules: recursive
+          persist-credentials: false
+
+      - name: Check layer dependencies
+        run: make check-architecture
+
+      - name: Build toolchain image
+        run: docker build -t stm32-build -f docker/Dockerfile .
+
+      - name: Build STM32 firmware
+        run: make build
+
+      - name: Run host tests and coverage thresholds
+        run: make coverage
+
+      - name: Upload coverage reports
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: host-coverage
+          path: tests/build/coverage/
+          if-no-files-found: warn
+          retention-days: 14

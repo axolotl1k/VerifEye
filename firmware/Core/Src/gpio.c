@@ -55,7 +55,7 @@ void MX_GPIO_Init(void)
   __HAL_RCC_GPIOG_CLK_ENABLE();
 
   /*Configure GPIO pin Output Level */
-  HAL_GPIO_WritePin(GPIOF, LED_PASS_Pin|LED_BUSY_Pin|LED_ALARM_Pin, GPIO_PIN_RESET);
+  HAL_GPIO_WritePin(GPIOF, LED_PASS_Pin|LED_BUSY_Pin|LED_ALARM_Pin|ADC_TRACE_Pin, GPIO_PIN_RESET);
 
   /*Configure GPIO pin Output Level */
   HAL_GPIO_WritePin(FLASH_CS_GPIO_Port, FLASH_CS_Pin, GPIO_PIN_SET);
@@ -66,8 +66,8 @@ void MX_GPIO_Init(void)
   /*Configure GPIO pin Output Level */
   HAL_GPIO_WritePin(CAM_PWDN_GPIO_Port, CAM_PWDN_Pin, GPIO_PIN_RESET);
 
-  /*Configure GPIO pins : LED_PASS_Pin LED_BUSY_Pin LED_ALARM_Pin */
-  GPIO_InitStruct.Pin = LED_PASS_Pin|LED_BUSY_Pin|LED_ALARM_Pin;
+  /*Configure GPIO pins : LED_PASS_Pin LED_BUSY_Pin LED_ALARM_Pin ADC_TRACE_Pin */
+  GPIO_InitStruct.Pin = LED_PASS_Pin|LED_BUSY_Pin|LED_ALARM_Pin|ADC_TRACE_Pin;
   GPIO_InitStruct.Mode = GPIO_MODE_OUTPUT_PP;
   GPIO_InitStruct.Pull = GPIO_NOPULL;
   GPIO_InitStruct.Speed = GPIO_SPEED_FREQ_LOW;
@@ -75,7 +75,7 @@ void MX_GPIO_Init(void)
 
   /*Configure GPIO pins : BTN_TRIG_Pin BTN_MODE_Pin */
   GPIO_InitStruct.Pin = BTN_TRIG_Pin|BTN_MODE_Pin;
-  GPIO_InitStruct.Mode = GPIO_MODE_IT_FALLING;
+  GPIO_InitStruct.Mode = GPIO_MODE_IT_RISING_FALLING;
   GPIO_InitStruct.Pull = GPIO_PULLUP;
   HAL_GPIO_Init(GPIOF, &GPIO_InitStruct);
 
@@ -91,7 +91,7 @@ void MX_GPIO_Init(void)
   GPIO_InitStruct.Mode = GPIO_MODE_OUTPUT_PP;
   GPIO_InitStruct.Pull = GPIO_NOPULL;
   GPIO_InitStruct.Speed = GPIO_SPEED_FREQ_LOW;
-  HAL_GPIO_Init(GPIOG, &GPIO_InitStruct);
+  HAL_GPIO_Init(GPIOC, &GPIO_InitStruct);
 
   /* EXTI interrupt init*/
   HAL_NVIC_SetPriority(EXTI15_10_IRQn, 0, 0);

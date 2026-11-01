@@ -1,0 +1,3 @@
+[submodule "tests/vendor/Unity"]
+	path = tests/vendor/Unity
+	url = https://github.com/ThrowTheSwitch/Unity.git

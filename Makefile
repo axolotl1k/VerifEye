@@ -40,3 +40,16 @@ help:
 	@echo "  make flash    - прошити $(BIN) на STM32 за адресою 0x08000000"
 	@echo "  make monitor  - відкрити UART монітор на порту $(PORT)"
 	@echo "  make clean    - очистити директорію збірки firmware/build"
+
+# Host-side tests and coverage
+include tests/targets.mk
+
+# Static dependency check.
+.PHONY: check-architecture
+ifeq ($(OS),Windows_NT)
+ARCH_PYTHON ?= python
+else
+ARCH_PYTHON ?= python3
+endif
+check-architecture:
+	$(ARCH_PYTHON) scripts/check_architecture.py
