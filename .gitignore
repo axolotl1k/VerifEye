@@ -1,5 +1,6 @@
 firmware/build/
 tests/build/
+tools/__pycache__/
 *.elf
 *.bin
 *.hex
