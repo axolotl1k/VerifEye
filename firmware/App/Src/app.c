@@ -1,4 +1,5 @@
 #include "app.h"
+#include "camera_service.h"
 
 #include "servo.h"
 #include "photoresistor.h"
@@ -19,6 +20,13 @@
 #include <stdio.h>
 #include <string.h>
 
+#ifndef CAMERA_DIAGNOSTIC_COLOR_BARS
+#define CAMERA_DIAGNOSTIC_COLOR_BARS 0
+#endif
+#if CAMERA_DIAGNOSTIC_COLOR_BARS != 0 && CAMERA_DIAGNOSTIC_COLOR_BARS != 1
+#error CAMERA_DIAGNOSTIC_COLOR_BARS_must_be_0_or_1
+#endif
+
 #define W25Q64_EXPECTED_JEDEC_ID (0xEF4017U)
 #define FLASH_TEST_SECTOR_ADDR   (0x7F0000U)
 
@@ -26,7 +34,8 @@ static servo_t servo;
 static photoresistor_t photoresistor;
 static backlight_t backlight;
 static w25q64_t flash;
-static ov5640_t camera;
+static ov5640_t camera; /* Read-only ID checks; configuration belongs to camera_service. */
+static uint32_t camera_reported_sequence;
 
 static button_t trigger_button;
 static button_t mode_button;
@@ -75,6 +84,59 @@ static bool flash_run_self_test(uint32_t *out_id)
     }
 
     return memcmp(pattern_tx, pattern_rx, sizeof(pattern_tx)) == 0;
+}
+
+static void camera_diagnostic_init(void)
+{
+    camera_reported_sequence = 0U;
+    ve_result_t camera_status = camera_service_init();
+#if CAMERA_DIAGNOSTIC_COLOR_BARS
+    if (camera_status == VE_OK)
+        camera_status = camera_service_set_color_bars(true);
+#endif
+    printf("CAMERA INIT result=%u sensor_error=%lu reg=0x%04lX expected=0x%02lX observed=0x%02lX\r\n",
+           (unsigned)camera_status, (unsigned long)g_camera_debug.sensor_error,
+           (unsigned long)g_camera_debug.failed_register,
+           (unsigned long)g_camera_debug.expected_register_value,
+           (unsigned long)g_camera_debug.observed_register_value);
+    if (camera_status == VE_OK)
+        g_camera_debug.command = CAMERA_DEBUG_CAPTURE; /* One diagnostic boot frame. */
+    fflush(stdout);
+}
+
+static void camera_diagnostic_poll(void)
+{
+    uint32_t camera_command = g_camera_debug.command;
+    camera_service_process();
+    camera_diagnostic_process();
+    if (camera_command != 0U)
+    {
+        printf("CAMERA CMD=%lu result=%lu state=%lu\r\n",
+               (unsigned long)camera_command,
+               (unsigned long)g_camera_debug.command_result,
+               (unsigned long)g_camera_debug.state);
+        fflush(stdout);
+    }
+    if ((g_camera_debug.state == CAMERA_FRAME_READY ||
+         g_camera_debug.state == CAMERA_FAILED) &&
+        g_camera_debug.sequence != camera_reported_sequence)
+    {
+        camera_reported_sequence = g_camera_debug.sequence;
+        printf("CAMERA DONE state=%lu result=%lu seq=%lu addr=0x%08lX bytes=%lu capture_us=%lu guards=%lu/%lu events=%lu remaining=%lu dcmi=%lu dma=%lu\r\n",
+               (unsigned long)g_camera_debug.state,
+               (unsigned long)g_camera_debug.result,
+               (unsigned long)g_camera_debug.sequence,
+               (unsigned long)g_camera_debug.buffer_address,
+               (unsigned long)g_camera_debug.payload_bytes,
+               (unsigned long)g_camera_debug.capture_elapsed_us,
+               (unsigned long)g_camera_debug.guard_before_ok,
+               (unsigned long)g_camera_debug.guard_after_ok,
+               (unsigned long)g_camera_debug.events,
+               (unsigned long)g_camera_debug.remaining_words,
+               (unsigned long)g_camera_debug.dcmi_error,
+               (unsigned long)g_camera_debug.dma_error);
+        fflush(stdout);
+    }
 }
 
 bool app_init(void)
@@ -161,11 +223,14 @@ bool app_init(void)
     button_init(&trigger_button, trigger.pressed, trigger.changed_at_ms, 30U);
     button_init(&mode_button, mode.pressed, mode.changed_at_ms, 30U);
 
+    if (servo_ok) camera_diagnostic_init();
     return servo_ok;
 }
 
 void app_process(uint32_t now_ms)
 {
+    camera_diagnostic_poll();
+
     static uint32_t last_status_block_ms;
     static uint8_t led_step;
     static bool backlight_high;

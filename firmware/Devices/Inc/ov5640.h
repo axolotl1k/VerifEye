@@ -19,11 +19,33 @@ typedef struct {
     ov5640_delay_ms_fn  delay_ms;
 } ov5640_ops_t;
 
+typedef enum {
+    OV5640_ERROR_NONE = 0, OV5640_ERROR_ARGUMENT, OV5640_ERROR_READ,
+    OV5640_ERROR_WRITE, OV5640_ERROR_VERIFY, OV5640_ERROR_CHIP_ID
+} ov5640_error_t;
+
+typedef struct {
+    ov5640_error_t error;
+    uint16_t reg;
+    uint16_t chip_id;
+    uint8_t expected;
+    uint8_t observed;
+} ov5640_diagnostic_t;
+
 typedef struct {
     ov5640_ops_t ops;
+    ov5640_diagnostic_t diagnostic;
+    bool configured;
 } ov5640_t;
 
 bool ov5640_init(ov5640_t *dev, const ov5640_ops_t *ops);
 bool ov5640_read_id(ov5640_t *dev, uint16_t *id);
+
+/* Blocking foreground configuration; color_bars=false selects the scene.
+ * Module oscillator: 24 MHz. 160x120, 320 byte stride, RGB565 little endian:
+ * first byte G[2:0]:B[4:0], second byte R[4:0]:G[5:3].
+ * ST DVP polarity profile 0x4740=0x22; board-verified DCMI HS is HIGH. */
+bool ov5640_configure_rgb565_160x120(ov5640_t *dev, bool color_bars);
+bool ov5640_set_color_bars(ov5640_t *dev, bool enabled);
 
 #endif

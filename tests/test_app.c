@@ -59,6 +59,8 @@ static void test_app_interrupt_events_echo_and_periodic_bringup(void)
     TEST_ASSERT_TRUE(app_init());
     app_log_clear();
     app_process(0U);
+    expect_log("CAMERA CMD=1 result=0 state=2");
+    app_log_clear();
     app_button_edge(false, true, 1U);
     app_button_edge(true, true, 1U);
     app_process(10U);
@@ -123,12 +125,106 @@ static void test_app_interrupt_events_echo_and_periodic_bringup(void)
     expect_log("Servo     | status=ERROR");
 }
 
+static void test_camera_boot_request_and_processing_order(void)
+{
+    TEST_ASSERT_TRUE(app_init());
+    TEST_ASSERT_TRUE(app_capture_prerequisites);
+    TEST_ASSERT_EQUAL_UINT(1, app_capture_inits);
+    TEST_ASSERT_EQUAL_UINT(CAMERA_DIAGNOSTIC_COLOR_BARS, app_bars_calls);
+    TEST_ASSERT_EQUAL_UINT(CAMERA_DIAGNOSTIC_COLOR_BARS, g_camera_debug.color_bars);
+    TEST_ASSERT_EQUAL_UINT(CAMERA_DEBUG_CAPTURE, g_camera_debug.command);
+    expect_log("CAMERA INIT result=0");
+    app_process(0);
+    app_process(1);
+    TEST_ASSERT_EQUAL_UINT(1, app_capture_requests);
+    TEST_ASSERT_EQUAL_UINT(2, app_capture_polls);
+    TEST_ASSERT_EQUAL_UINT(2, app_diagnostic_polls);
+    TEST_ASSERT_TRUE(app_capture_order < app_diagnostic_order);
+    TEST_ASSERT_TRUE(app_diagnostic_order < app_buttons_order);
+    g_camera_debug.command = CAMERA_DEBUG_RELEASE;
+    g_camera_debug.command_result = VE_NOT_READY;
+    app_process(2);
+    expect_log("CAMERA CMD=2 result=2 state=2");
+    TEST_ASSERT_EQUAL_UINT(0, g_camera_debug.command);
+}
+
+static void test_camera_init_failure_is_nonfatal_and_diagnosed(void)
+{
+    app_capture_init_result = VE_IO_ERROR;
+    g_camera_debug.sensor_error = 3;
+    g_camera_debug.failed_register = 0x3008;
+    g_camera_debug.expected_register_value = 0x82;
+    g_camera_debug.observed_register_value = 0x42;
+    TEST_ASSERT_TRUE(app_init());
+    expect_log("CAMERA INIT result=4 sensor_error=3 reg=0x3008 expected=0x82 observed=0x42");
+    TEST_ASSERT_EQUAL_UINT(0, app_bars_calls);
+    TEST_ASSERT_EQUAL_UINT(0, g_camera_debug.command);
+    app_process(0);
+    TEST_ASSERT_EQUAL_UINT(0, app_capture_requests);
+    TEST_ASSERT_EQUAL_UINT16(90, app_angle);
+}
+
+static void test_camera_mode_failure_prevents_capture(void)
+{
+    app_bars_result = VE_IO_ERROR;
+    TEST_ASSERT_TRUE(app_init());
+#if CAMERA_DIAGNOSTIC_COLOR_BARS
+    expect_log("CAMERA INIT result=4");
+    TEST_ASSERT_EQUAL_UINT(0, g_camera_debug.command);
+    app_process(0);
+    TEST_ASSERT_EQUAL_UINT(0, app_capture_requests);
+#else
+    expect_log("CAMERA INIT result=0");
+    TEST_ASSERT_EQUAL_UINT(0, app_bars_calls);
+    TEST_ASSERT_EQUAL_UINT(CAMERA_DEBUG_CAPTURE, g_camera_debug.command);
+#endif
+}
+
+static void test_camera_terminal_reports_once_per_sequence(void)
+{
+    TEST_ASSERT_TRUE(app_init());
+    app_process(0);
+    app_log_clear();
+    app_process(1);
+    TEST_ASSERT_EQUAL_STRING("", app_log);
+    g_camera_debug.state = CAMERA_FRAME_READY;
+    g_camera_debug.result = VE_OK;
+    g_camera_debug.payload_bytes = CAMERA_FRAME_BYTES;
+    g_camera_debug.guard_before_ok = g_camera_debug.guard_after_ok = 1;
+    g_camera_debug.events = 3;
+    app_process(2);
+    expect_log("CAMERA DONE state=3 result=0 seq=1");
+    expect_log("bytes=38400");
+    expect_log("guards=1/1 events=3 remaining=0 dcmi=0 dma=0");
+    app_log_clear();
+    app_process(3);
+    TEST_ASSERT_EQUAL_STRING("", app_log);
+    g_camera_debug.sequence = 2;
+    g_camera_debug.state = CAMERA_FAILED;
+    g_camera_debug.result = VE_TIMEOUT;
+    app_process(4);
+    expect_log("CAMERA DONE state=4 result=5 seq=2");
+    app_log_clear();
+    app_process(5);
+    TEST_ASSERT_EQUAL_STRING("", app_log);
+    g_camera_debug.sequence = 3;
+    g_camera_debug.state = CAMERA_FRAME_READY;
+    g_camera_debug.result = VE_OK;
+    app_process(6);
+    expect_log("CAMERA DONE state=3 result=0 seq=3");
+    TEST_ASSERT_EQUAL_UINT(1, app_capture_requests);
+}
+
 int main(void)
 {
     UNITY_BEGIN();
     RUN_TEST(test_app_initializes_and_reports_verified_checks);
     RUN_TEST(test_app_rejects_failed_initialization);
     RUN_TEST(test_app_reports_device_errors_without_stopping_other_checks);
+    RUN_TEST(test_camera_boot_request_and_processing_order);
+    RUN_TEST(test_camera_init_failure_is_nonfatal_and_diagnosed);
+    RUN_TEST(test_camera_mode_failure_prevents_capture);
+    RUN_TEST(test_camera_terminal_reports_once_per_sequence);
     RUN_TEST(test_app_interrupt_events_echo_and_periodic_bringup);
     return UNITY_END();
 }

@@ -1,6 +1,7 @@
 IMAGE ?= stm32-build
 BIN   ?= firmware/build/firmware.bin
 BAUD  ?= 115200
+CAMERA_DIAGNOSTIC_COLOR_BARS ?= 0
 
 ifeq ($(OS),Windows_NT)
     USER_FLAG :=
@@ -21,7 +22,7 @@ all: build
 build:
 	docker run --rm -v $(CURDIR):/workspace -w /workspace \
 	   $(USER_FLAG) $(IMAGE) \
-	   make -C firmware all
+	   make -C firmware all CAMERA_DIAGNOSTIC_COLOR_BARS=$(CAMERA_DIAGNOSTIC_COLOR_BARS)
 
 flash:
 	$(ST_FLASH) --reset write $(BIN) 0x08000000
@@ -53,3 +54,8 @@ ARCH_PYTHON ?= python3
 endif
 check-architecture:
 	$(ARCH_PYTHON) scripts/check_architecture.py
+
+.PHONY: camera-capture
+CAMERA_CAPTURE_ARGS ?=
+camera-capture:
+	@$(ARCH_PYTHON) tools/camera_capture.py $(CAMERA_CAPTURE_ARGS)
