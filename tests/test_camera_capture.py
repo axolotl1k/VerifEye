@@ -15,8 +15,8 @@ c = importlib.import_module('camera_capture')
 def metadata():
     m = dict.fromkeys(c.FIELDS, 0)
     m.update(schema_version=1, state=3, sequence=10, buffer_address=0x20000800,
-             payload_bytes=38400, width=160, height=120, stride_bytes=320,
-             dma_words=9600, events=3, guard_before_ok=1, guard_after_ok=1,
+             payload_bytes=153600, width=320, height=240, stride_bytes=640,
+             dma_words=38400, events=3, guard_before_ok=1, guard_after_ok=1,
              capture_elapsed_us=128000)
     return m
 
@@ -69,7 +69,7 @@ class CaptureTests(unittest.TestCase):
             m = s.capture(out, 'elf-hash')
             self.assertEqual(m['sequence'], 11)
             self.assertTrue(out.with_suffix('.png').read_bytes().startswith(b'\x89PNG'))
-            self.assertEqual(len(out.with_suffix('.rgb565').read_bytes()), 38400)
+            self.assertEqual(len(out.with_suffix('.rgb565').read_bytes()), 153600)
             self.assertEqual(len(list(Path(d).iterdir())), 3)
             self.assertEqual(m['elf_sha256'], 'elf-hash')
         s.cleanup()

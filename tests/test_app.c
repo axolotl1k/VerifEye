@@ -17,7 +17,7 @@ static void test_app_initializes_and_reports_verified_checks(void)
 {
     TEST_ASSERT_TRUE(app_init());
     TEST_ASSERT_EQUAL_UINT16(90U, app_angle);
-    TEST_ASSERT_EQUAL_UINT8(25U, app_percent);
+    TEST_ASSERT_EQUAL_UINT8(70U, app_percent);
     expect_log("STARTUP SELF-TEST");
     expect_log("id=0x5640");
     expect_log("id=0xEF4017 check=write_read");
@@ -93,7 +93,7 @@ static void test_app_interrupt_events_echo_and_periodic_bringup(void)
     expect_log("SYSTEM STATUS");
     expect_log("Photo ADC | status=OK");
     TEST_ASSERT_EQUAL_UINT16(45U, app_angle);
-    TEST_ASSERT_EQUAL_UINT8(75U, app_percent);
+    TEST_ASSERT_EQUAL_UINT8(70U, app_percent);
     TEST_ASSERT_EQUAL_UINT(1U, app_adc_reads);
     app_photo_ok = false;
     app_failure = FAIL_CAMERA_READ;
@@ -102,7 +102,7 @@ static void test_app_interrupt_events_echo_and_periodic_bringup(void)
     expect_log("Photo ADC | status=ERROR");
     expect_log("Camera    | status=ERROR");
     TEST_ASSERT_EQUAL_UINT16(135U, app_angle);
-    TEST_ASSERT_EQUAL_UINT8(25U, app_percent);
+    TEST_ASSERT_EQUAL_UINT8(70U, app_percent);
     app_failure = FAIL_FLASH_ID_READ;
     app_log_clear();
     app_process(6000U);
@@ -194,7 +194,7 @@ static void test_camera_terminal_reports_once_per_sequence(void)
     g_camera_debug.events = 3;
     app_process(2);
     expect_log("CAMERA DONE state=3 result=0 seq=1");
-    expect_log("bytes=38400");
+    expect_log("bytes=153600");
     expect_log("guards=1/1 events=3 remaining=0 dcmi=0 dma=0");
     app_log_clear();
     app_process(3);

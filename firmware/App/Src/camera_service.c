@@ -13,10 +13,10 @@ typedef struct {
     uint32_t after[GUARD_WORDS];
 } frame_storage_t;
 
-_Static_assert(CAMERA_FRAME_BYTES == 38400U, "QQVGA RGB565 payload");
-_Static_assert(CAMERA_FRAME_STRIDE == 320U, "RGB565 stride");
+_Static_assert(CAMERA_FRAME_BYTES == 153600U, "QVGA RGB565 payload");
+_Static_assert(CAMERA_FRAME_STRIDE == 640U, "RGB565 stride");
 _Static_assert(CAMERA_FRAME_BYTES % sizeof(uint32_t) == 0U, "DMA word units");
-_Static_assert(CAMERA_DMA_WORDS == 9600U && CAMERA_DMA_WORDS <= 0xFFFFU,
+_Static_assert(CAMERA_DMA_WORDS == 38400U && CAMERA_DMA_WORDS <= 0xFFFFU,
                "one normal-mode DMA transfer, not HAL multi-buffer mode");
 _Static_assert(offsetof(frame_storage_t, data) == 32U, "separate guard cache line");
 _Static_assert(sizeof(frame_storage_t) % 32U == 0U, "exclusive cache lines");
@@ -90,7 +90,7 @@ ve_result_t camera_service_init(void)
         publish_state(CAMERA_FAILED, VE_IO_ERROR);
         return VE_IO_ERROR;
     }
-    if (!ov5640_configure_rgb565_160x120(&sensor, false))
+    if (!ov5640_configure_rgb565_320x240(&sensor, false))
     {
         sensor_diagnostic();
         publish_state(CAMERA_FAILED, VE_IO_ERROR);

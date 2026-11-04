@@ -51,9 +51,9 @@ static void test_initial_state_and_invalid_get(void)
 static void test_success_metadata_and_owned_frame_until_matching_release(void)
 {
     TEST_ASSERT_EQUAL(VE_OK, camera_capture_request());
-    TEST_ASSERT_EQUAL_UINT32(38400, camera_platform_fake.bytes);
+    TEST_ASSERT_EQUAL_UINT32(153600, camera_platform_fake.bytes);
     TEST_ASSERT_EQUAL_UINT32(0, (uintptr_t)camera_platform_fake.payload & 31U);
-    TEST_ASSERT_EQUAL_UINT32(38464, camera_platform_fake.allocation_bytes);
+    TEST_ASSERT_EQUAL_UINT32(153664, camera_platform_fake.allocation_bytes);
     camera_platform_fake.payload[0] = 0x00;
     camera_platform_fake.payload[1] = 0xf8; /* RGB565 red, low byte first. */
     uint32_t sequence = g_camera_debug.sequence;
@@ -62,15 +62,19 @@ static void test_success_metadata_and_owned_frame_until_matching_release(void)
     TEST_ASSERT_EQUAL(VE_OK, camera_frame_get(&frame));
     TEST_ASSERT_EQUAL_PTR(camera_platform_fake.payload, frame.data);
     TEST_ASSERT_EQUAL_HEX8(0xf8, frame.data[1]);
-    TEST_ASSERT_EQUAL_UINT32(38400, frame.size_bytes);
-    TEST_ASSERT_EQUAL_UINT32(320, frame.stride_bytes);
-    TEST_ASSERT_EQUAL_UINT16(160, frame.width);
-    TEST_ASSERT_EQUAL_UINT16(120, frame.height);
+    TEST_ASSERT_EQUAL_UINT32(153600, frame.size_bytes);
+    TEST_ASSERT_EQUAL_UINT32(640, frame.stride_bytes);
+    TEST_ASSERT_EQUAL_UINT16(320, frame.width);
+    TEST_ASSERT_EQUAL_UINT16(240, frame.height);
+    TEST_ASSERT_EQUAL_UINT32(frame.width, g_camera_debug.width);
+    TEST_ASSERT_EQUAL_UINT32(frame.height, g_camera_debug.height);
+    TEST_ASSERT_EQUAL_UINT32(frame.size_bytes, g_camera_debug.payload_bytes);
+    TEST_ASSERT_EQUAL_UINT32(frame.stride_bytes, g_camera_debug.stride_bytes);
     TEST_ASSERT_EQUAL(VE_PIX_RGB565, frame.format);
     TEST_ASSERT_EQUAL_UINT32(sequence, frame.sequence);
     TEST_ASSERT_EQUAL_UINT64(5042000, frame.captured_at_us);
     TEST_ASSERT_EQUAL_UINT32(42000, g_camera_debug.capture_elapsed_us);
-    TEST_ASSERT_EQUAL_UINT32(9600, g_camera_debug.dma_words);
+    TEST_ASSERT_EQUAL_UINT32(38400, g_camera_debug.dma_words);
     TEST_ASSERT_EQUAL_UINT32(0, g_camera_debug.remaining_words);
     TEST_ASSERT_EQUAL_UINT32(1, g_camera_debug.guard_before_ok);
     TEST_ASSERT_EQUAL_UINT32(1, g_camera_debug.guard_after_ok);

@@ -219,7 +219,7 @@ ve_result_t platform_camera_capture_start(uint8_t *data, uint32_t size_bytes,
     irq_armed = true;
     quiescent = false;
     /* HAL_DCMI_Start_DMA forwards Length unchanged to HAL_DMA_Start_IT.
-     * With PSIZE=MSIZE=word: 38400 bytes / sizeof(uint32_t) = 9600 units. */
+     * With PSIZE=MSIZE=word: 153600 bytes / sizeof(uint32_t) = 38400 units. */
     HAL_StatusTypeDef started = HAL_DCMI_Start_DMA(&hdcmi, DCMI_MODE_SNAPSHOT,
                                                  (uint32_t)begin, size_bytes / 4U);
     hal_dma_complete = hdma_dcmi.XferCpltCallback;

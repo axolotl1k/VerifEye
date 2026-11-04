@@ -7,7 +7,14 @@ define ve-save
     if g_camera_debug.state != 3 || g_camera_debug.result != 0
       echo Refused: no completed frame (state must be 3, result 0).\n
     else
-      if g_camera_debug.payload_bytes != 38400 || g_camera_debug.remaining_words != 0 || g_camera_debug.events != 3 || g_camera_debug.guard_before_ok != 1 || g_camera_debug.guard_after_ok != 1 || g_camera_debug.dcmi_error != 0 || g_camera_debug.dma_error != 0
+      set $ve_w = g_camera_debug.width
+      set $ve_h = g_camera_debug.height
+      set $ve_mode = ($ve_w == 160 && $ve_h == 120) || ($ve_w == 320 && $ve_h == 240)
+      set $ve_bytes = $ve_w * $ve_h * 2
+      set $ve_addr = g_camera_debug.buffer_address
+      set $ve_layout = $ve_mode && g_camera_debug.pixel_format == 0 && g_camera_debug.byte_order == 0 && g_camera_debug.stride_bytes == $ve_w * 2 && g_camera_debug.payload_bytes == $ve_bytes && g_camera_debug.dma_words == $ve_bytes / 4
+      set $ve_range = ($ve_addr % 32 == 0) && $ve_addr >= 0x20000020 && $ve_addr <= 0x20080000 - 32 - $ve_bytes
+      if !$ve_layout || !$ve_range || g_camera_debug.schema_version != 1 || g_camera_debug.sequence == 0 || g_camera_debug.remaining_words != 0 || g_camera_debug.events != 3 || g_camera_debug.guard_before_ok != 1 || g_camera_debug.guard_after_ok != 1 || g_camera_debug.dcmi_error != 0 || g_camera_debug.dma_error != 0
         echo Refused: invalid payload length, events, errors, or buffer guards.\n
       else
         set $ve_begin = (unsigned char *)g_camera_debug.buffer_address

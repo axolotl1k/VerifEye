@@ -170,7 +170,7 @@ bool app_init(void)
         return false;
     }
 
-    if (!backlight_set_percent(&backlight, 25U))
+    if (!backlight_set_percent(&backlight, 70U))
     {
         return false;
     }
@@ -233,7 +233,6 @@ void app_process(uint32_t now_ms)
 
     static uint32_t last_status_block_ms;
     static uint8_t led_step;
-    static bool backlight_high;
     static bool servo_high;
 
     platform_button_event_t trigger, mode;
@@ -295,8 +294,7 @@ void app_process(uint32_t now_ms)
                           led_step == 1U,
                           led_step == 2U);
 
-        backlight_high = !backlight_high;
-        const uint8_t percent = backlight_high ? 75U : 25U;
+        const uint8_t percent = 70U;
 
         const bool backlight_ok =
             backlight_set_percent(&backlight, percent);

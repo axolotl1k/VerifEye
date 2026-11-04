@@ -100,7 +100,7 @@ bool ov5640_set_color_bars(ov5640_t *dev, bool enabled)
     return true;
 }
 
-bool ov5640_configure_rgb565_160x120(ov5640_t *dev, bool color_bars)
+bool ov5640_configure_rgb565_320x240(ov5640_t *dev, bool color_bars)
 {
     if (!valid_device(dev)) return false;
     dev->configured = false;
@@ -130,9 +130,9 @@ bool ov5640_configure_rgb565_160x120(ov5640_t *dev, bool color_bars)
         {0x471CU, 0x50U}, {0x300EU, 0x58U},
         {0x3034U, 0x18U}, {0x3035U, 0x41U}, {0x3036U, 0x60U},
         {0x3037U, 0x13U}, {0x3108U, 0x01U},
-        /* ST QQVGA scaler output size; common binning/crop/HTS/VTS retained. */
-        {0x3808U, 0x00U}, {0x3809U, 0xA0U},
-        {0x380AU, 0x00U}, {0x380BU, 0x78U},
+        /* ST QVGA scaler output size; common binning/crop/HTS/VTS retained. */
+        {0x3808U, 0x01U}, {0x3809U, 0x40U},
+        {0x380AU, 0x00U}, {0x380BU, 0xF0U},
         /* ST RGB565 (LE) and parallel hardware sync, no JPEG or CCIR656. */
         {0x4300U, 0x6FU}, {0x501FU, 0x01U}, {0x4730U, 0x00U},
         {0x4740U, 0x22U}, {0x4745U, 0x00U}

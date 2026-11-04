@@ -4,7 +4,7 @@ All rights reserved.
 Adapted from https://github.com/STMicroelectronics/stm32-ov5640,
 revision 52c727ac10a427fe7a400d3a4783adc814ee075e, ov5640.c:
 OV5640_Init / OV5640_Common, OV5640_EnableDVPMode,
-OV5640_SetResolution / OV5640_QQVGA, OV5640_SetPixelFormat (RGB565),
+OV5640_SetResolution / OV5640_QVGA, OV5640_SetPixelFormat (RGB565),
 OV5640_SetPolarities, and OV5640_ColorbarModeConfig.
 
 Redistribution and use in source and binary forms, with or without modification,

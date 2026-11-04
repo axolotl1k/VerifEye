@@ -105,9 +105,9 @@ void HAL_DCMI_IRQHandler(DCMI_HandleTypeDef *h)
     }
 }
 void SCB_CleanInvalidateDCache_by_Addr(uint32_t *a, int32_t n)
-{ TEST_ASSERT_EQUAL_UINT32(0, (uintptr_t)a & 31U); TEST_ASSERT_EQUAL_INT32(38464, n); ++clean_calls; }
+{ TEST_ASSERT_EQUAL_UINT32(0, (uintptr_t)a & 31U); TEST_ASSERT_EQUAL_INT32(153664, n); ++clean_calls; }
 void SCB_InvalidateDCache_by_Addr(uint32_t *a, int32_t n)
-{ TEST_ASSERT_EQUAL_UINT32(0, (uintptr_t)a & 31U); TEST_ASSERT_EQUAL_INT32(38464, n); ++invalidate_calls; }
+{ TEST_ASSERT_EQUAL_UINT32(0, (uintptr_t)a & 31U); TEST_ASSERT_EQUAL_INT32(153664, n); ++invalidate_calls; }
 
 void setUp(void)
 {
@@ -131,17 +131,17 @@ void setUp(void)
 void tearDown(void) { mask = 0; stop_result = HAL_OK; (void)platform_camera_capture_stop(NULL); }
 
 static void start(uint32_t gen)
-{ TEST_ASSERT_EQUAL(VE_OK, platform_camera_capture_start((uint8_t *)0x20000020U, 38400U, gen)); }
+{ TEST_ASSERT_EQUAL(VE_OK, platform_camera_capture_start((uint8_t *)0x20000020U, 153600U, gen)); }
 
 static void test_word_count_callbacks_and_irq_mask_restore(void)
 {
     mask = 1;
     start(1);
     TEST_ASSERT_EQUAL_UINT32(1, mask);
-    TEST_ASSERT_EQUAL_UINT32(9600, transferred_words);
+    TEST_ASSERT_EQUAL_UINT32(38400, transferred_words);
     TEST_ASSERT_EQUAL_HEX32(0x20000020, destination);
     TEST_ASSERT_TRUE(dcmi_irq_enabled && dma_irq_enabled);
-    TEST_ASSERT_EQUAL(VE_BUSY, platform_camera_capture_start((uint8_t *)0x20000020, 38400, 2));
+    TEST_ASSERT_EQUAL(VE_BUSY, platform_camera_capture_start((uint8_t *)0x20000020, 153600, 2));
     tick = 20;
     test_dma.LISR = DMA_FLAG_TCIF1_5;
     platform_camera_dma_irq();
@@ -216,7 +216,7 @@ static void test_stale_pending_flags_and_late_irqs_cannot_rearm_old_capture(void
     platform_camera_capture_poll(&report);
     TEST_ASSERT_EQUAL_UINT32(6, report.generation);
     TEST_ASSERT_EQUAL_UINT32(0, report.events);
-    TEST_ASSERT_EQUAL_UINT32(9600, report.remaining_words);
+    TEST_ASSERT_EQUAL_UINT32(38400, report.remaining_words);
     TEST_ASSERT_EQUAL_UINT(0, saved_callback_calls);
     TEST_ASSERT_GREATER_THAN(0, pending_clears);
 }
@@ -232,7 +232,7 @@ static void test_poll_checks_unserviced_errors_and_stop_failure_blocks_reuse(voi
     TEST_ASSERT_BITS_HIGH(HAL_DMA_ERROR_TE, report.dma_error);
     stop_result = HAL_TIMEOUT;
     TEST_ASSERT_EQUAL(VE_IO_ERROR, platform_camera_capture_stop(&report));
-    TEST_ASSERT_EQUAL(VE_BUSY, platform_camera_capture_start((uint8_t *)0x20000020, 38400, 8));
+    TEST_ASSERT_EQUAL(VE_BUSY, platform_camera_capture_start((uint8_t *)0x20000020, 153600, 8));
     stop_result = HAL_OK;
     TEST_ASSERT_EQUAL(VE_OK, platform_camera_capture_init());
     start(8);
@@ -256,11 +256,11 @@ static void test_invalid_buffers_and_cube_configuration(void)
 {
     const uintptr_t addresses[] = {0, 0x20000021, 0x1fffffe0, 0x20080000, 0x2007ffe0};
     for (unsigned i = 0; i < sizeof(addresses) / sizeof(addresses[0]); ++i)
-        TEST_ASSERT_EQUAL(VE_INVALID, platform_camera_capture_start((uint8_t *)addresses[i], 38400, 1));
+        TEST_ASSERT_EQUAL(VE_INVALID, platform_camera_capture_start((uint8_t *)addresses[i], 153600, 1));
     TEST_ASSERT_EQUAL(VE_INVALID, platform_camera_capture_start((uint8_t *)0x20000020, 0, 1));
     TEST_ASSERT_EQUAL(VE_INVALID, platform_camera_capture_start((uint8_t *)0x20000020, 3, 1));
     TEST_ASSERT_EQUAL(VE_INVALID, platform_camera_capture_start((uint8_t *)0x20000020, 262144, 1));
-    TEST_ASSERT_EQUAL(VE_INVALID, platform_camera_capture_start((uint8_t *)0x20000020, 38400, 0));
+    TEST_ASSERT_EQUAL(VE_INVALID, platform_camera_capture_start((uint8_t *)0x20000020, 153600, 0));
     hdma_dcmi.Init.Mode = 1;
     TEST_ASSERT_EQUAL(VE_INVALID, platform_camera_capture_init());
     hdma_dcmi.Init.Mode = DMA_NORMAL;
@@ -281,12 +281,12 @@ static void test_cache_ranges_power_idempotence_and_tick_extension(void)
     TEST_ASSERT_FALSE(ops->read_reg(0x300a, NULL));
     ops->delay_ms(5);
     TEST_ASSERT_EQUAL_UINT32(tick, platform_camera_now_ms());
-    platform_camera_buffer_prepare((void *)0x20000000, 38464);
-    platform_camera_buffer_complete((void *)0x20000000, 38464);
+    platform_camera_buffer_prepare((void *)0x20000000, 153664);
+    platform_camera_buffer_complete((void *)0x20000000, 153664);
     TEST_ASSERT_EQUAL_UINT(0, clean_calls + invalidate_calls);
     test_scb.CCR = SCB_CCR_DC_Msk;
-    platform_camera_buffer_prepare((void *)0x20000000, 38464);
-    platform_camera_buffer_complete((void *)0x20000000, 38464);
+    platform_camera_buffer_prepare((void *)0x20000000, 153664);
+    platform_camera_buffer_complete((void *)0x20000000, 153664);
     TEST_ASSERT_EQUAL_UINT(1, clean_calls);
     TEST_ASSERT_EQUAL_UINT(1, invalidate_calls);
     tick = UINT32_MAX;

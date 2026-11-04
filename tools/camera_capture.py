@@ -31,6 +31,21 @@ class CaptureError(Exception):
     pass
 
 
+def validate_layout(m):
+    width, height = m['width'], m['height']
+    if (width, height) not in ((160, 120), (320, 240)):
+        raise CaptureError('Unsupported camera dimensions.')
+    stride = width * 2
+    size = stride * height
+    if (m['pixel_format'] != 0 or m['byte_order'] != 0 or
+            m['stride_bytes'] != stride or m['payload_bytes'] != size or
+            m['dma_words'] != size // 4):
+        raise CaptureError('Invalid packed RGB565 frame layout.')
+    address = m['buffer_address']
+    if address % 32 or not 0x20000020 <= address <= 0x20080000 - 32 - size:
+        raise CaptureError('Invalid DMA buffer address or guard range.')
+
+
 def camera_error(m):
     return (f"Camera state={m['state']} result={m['result']} dcmi={m['dcmi_error']} "
             f"dma={m['dma_error']} sensor={m['sensor_error']} reg=0x{m['failed_register']:04x}. "
@@ -209,9 +224,7 @@ class Session:
         self.mailbox_valid = False
         metadata = self.metadata()
         self.log.append('METADATA ' + json.dumps(metadata))
-        expected = dict(width=160, height=120, stride_bytes=320, payload_bytes=38400, pixel_format=0, byte_order=0, dma_words=9600)
-        if any(metadata[k] != v for k, v in expected.items()):
-            raise CaptureError('Incompatible camera format. Flash matching normal firmware first.')
+        validate_layout(metadata)
         if metadata['schema_version'] != 1 or metadata['command'] != 0:
             raise CaptureError('Incompatible schema or pending debugger command. Use matching firmware and retry.')
         self.mailbox_valid = True
@@ -229,20 +242,23 @@ class Session:
         self.log.append('METADATA ' + json.dumps(metadata))
         if metadata['sequence'] == old or metadata['sequence'] == 0:
             raise CaptureError('Frame sequence did not advance as expected.')
+        validate_layout(metadata)
+        width, height = metadata['width'], metadata['height']
         try:
-            validate_metadata(metadata, 160, 120, 'little', '')
+            validate_metadata(metadata, width, height, 'little', '')
         except ValueError as error:
             raise CaptureError(f'{camera_error(metadata)} {error}') from error
         address = metadata['buffer_address']
-        if address % 32 or not 0x20000020 <= address <= 0x20080000 - 38432:
-            raise CaptureError('Invalid DMA buffer address; use matching firmware.')
         started = time.monotonic()
-        raw = self.mi.memory(address, 38400)
+        size = metadata['payload_bytes']
+        raw = self.mi.memory(address, size)
+        if len(raw) != size:
+            raise CaptureError('Incomplete frame read.')
         metadata.update(raw_sha256=hashlib.sha256(raw).hexdigest(), elf_sha256=elf_hash,
                         flash_verified=True, extraction_seconds=time.monotonic() - started)
         out.with_suffix('.rgb565').write_bytes(raw)
         out.with_suffix('.json').write_text(json.dumps(metadata, indent=2) + '\n', encoding='utf-8')
-        convert(out.with_suffix('.rgb565'), out.with_suffix('.png'), 160, 120, 'little', out.with_suffix('.json'))
+        convert(out.with_suffix('.rgb565'), out.with_suffix('.png'), width, height, 'little', out.with_suffix('.json'))
         out.with_suffix('.png.json').unlink()  # Converter sidecar duplicates our complete metadata.
         return metadata
 
@@ -365,7 +381,7 @@ def main():
         path.write_text(str(error) + '\n' + '\n'.join(log), encoding='utf-8')
         print(f'Camera: {error}\nDiagnostics: {path}', file=sys.stderr)
         return 1
-    print(f"Captured frame {metadata['sequence']}: 160x120, {metadata['capture_elapsed_us'] / 1000:g} ms\nSaved: {png}")
+    print(f"Captured frame {metadata['sequence']}: {metadata['width']}x{metadata['height']}, {metadata['capture_elapsed_us'] / 1000:g} ms\nSaved: {png}")
     if not args.no_open and os.name == 'nt':
         try:
             os.startfile(str(png))
