@@ -57,5 +57,11 @@ check-architecture:
 
 .PHONY: camera-capture
 CAMERA_CAPTURE_ARGS ?=
+ifneq ($(origin LABEL),undefined)
+# Pass user text through the environment so neither make nor the shell evaluates it.
+unexport LABEL
+camera-capture: private export VERIFEYE_CAPTURE_LABEL := $(value LABEL)
+camera-capture: private capture_label_option := --label
+endif
 camera-capture:
-	@$(ARCH_PYTHON) tools/camera_capture.py $(CAMERA_CAPTURE_ARGS)
+	@$(ARCH_PYTHON) tools/camera_capture.py $(CAMERA_CAPTURE_ARGS) $(capture_label_option)

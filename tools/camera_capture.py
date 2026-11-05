@@ -1,8 +1,10 @@
-"""Capture one fresh VerifEye frame from running firmware; never flash or reset."""
+"""Capture fresh VerifEye frames in one debugger session; never flash or reset."""
 import argparse
 from collections import deque
+from contextlib import ExitStack, contextmanager
 import hashlib
 import json
+import math
 import os
 from pathlib import Path
 import queue
@@ -29,6 +31,92 @@ FLAGS = subprocess.CREATE_NO_WINDOW if os.name == 'nt' else 0
 
 class CaptureError(Exception):
     pass
+
+
+def class_label(value):
+    if (not re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9_-]{0,63}', value) or
+            re.fullmatch(r'CON|PRN|AUX|NUL|(?:COM|LPT)[1-9]', value, re.I)):
+        raise argparse.ArgumentTypeError(
+            'use 1–64 ASCII letters, digits, underscores or hyphens, starting with a '
+            'letter or digit and avoiding reserved Windows device names')
+    return value
+
+
+def positive_count(value):
+    try:
+        count = int(value)
+    except ValueError:
+        raise argparse.ArgumentTypeError('count must be a positive integer') from None
+    if count < 1:
+        raise argparse.ArgumentTypeError('count must be a positive integer')
+    return count
+
+
+def capture_interval(value):
+    try:
+        interval = float(value)
+    except ValueError:
+        raise argparse.ArgumentTypeError('interval must be a finite number of seconds, at least 0') from None
+    if not math.isfinite(interval) or interval < 0:
+        raise argparse.ArgumentTypeError('interval must be a finite number of seconds, at least 0')
+    return interval
+
+
+def countdown(seconds, next_frame, count):
+    deadline = time.monotonic() + seconds
+    while True:
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            break
+        print(f'\rNext frame {next_frame}/{count} in {math.ceil(remaining)} s...   ',
+              end='', flush=True)
+        time.sleep(min(1, remaining))
+    if seconds:
+        print('\r' + ' ' * 72 + '\r', end='', flush=True)
+
+
+def capture_series(session, directory, elf_hash, label, count, interval):
+    for index in range(1, count + 1):
+        print(f'[{index}/{count}] Capturing...', flush=True)
+        png, metadata = session.capture(directory, elf_hash, label)
+        print(f"Captured frame {metadata['sequence']}: {metadata['width']}x{metadata['height']}, "
+              f"{metadata['capture_elapsed_us'] / 1000:g} ms\nSaved: {png}", flush=True)
+        if index < count:
+            session.release(metadata)
+            session.safe = False
+            session.mi.cmd('-exec-continue')
+            countdown(interval, index + 1, count)
+            session.entry(interrupt=True)
+    return png, metadata
+
+
+@contextmanager
+def reserve_output(directory, label=None):
+    suffixes = ('.rgb565', '.json', '.png', '.png.json')
+    if label is not None:
+        class_label(label)
+        pattern = re.compile(re.escape(label) + r'_([0-9]+)\.(?:rgb565|json|png(?:\.json)?)$', re.I)
+        indices = (int(match[1]) for p in directory.iterdir() if (match := pattern.fullmatch(p.name)))
+        index = max(indices, default=0) + 1
+    while True:
+        if label is None:
+            stem = time.strftime('%Y%m%d-%H%M%S') + '-' + uuid.uuid4().hex[:8]
+        else:
+            stem = f'{label}_{index:03d}'
+            index += 1
+        out = directory / stem
+        with ExitStack() as rollback:
+            try:
+                for suffix in suffixes:
+                    path = out.with_suffix(suffix)
+                    path.touch(exist_ok=False)
+                    rollback.callback(path.unlink, missing_ok=True)
+            except FileExistsError:
+                continue
+            yield out
+            out.with_suffix('.png.json').unlink()
+            rollback.pop_all()
+            return
 
 
 def validate_layout(m):
@@ -220,7 +308,7 @@ class Session:
             if self.mi.value('g_camera_debug.state') != 1:
                 raise CaptureError('Frame release failed; inspect camera diagnostics.')
 
-    def capture(self, out, elf_hash):
+    def capture(self, directory, elf_hash, label=None):
         self.mailbox_valid = False
         metadata = self.metadata()
         self.log.append('METADATA ' + json.dumps(metadata))
@@ -256,11 +344,13 @@ class Session:
             raise CaptureError('Incomplete frame read.')
         metadata.update(raw_sha256=hashlib.sha256(raw).hexdigest(), elf_sha256=elf_hash,
                         flash_verified=True, extraction_seconds=time.monotonic() - started)
-        out.with_suffix('.rgb565').write_bytes(raw)
-        out.with_suffix('.json').write_text(json.dumps(metadata, indent=2) + '\n', encoding='utf-8')
-        convert(out.with_suffix('.rgb565'), out.with_suffix('.png'), width, height, 'little', out.with_suffix('.json'))
-        out.with_suffix('.png.json').unlink()  # Converter sidecar duplicates our complete metadata.
-        return metadata
+        if label is not None:
+            metadata['label'] = label
+        with reserve_output(directory, label) as out:
+            out.with_suffix('.rgb565').write_bytes(raw)
+            out.with_suffix('.json').write_text(json.dumps(metadata, indent=2) + '\n', encoding='utf-8')
+            convert(out.with_suffix('.rgb565'), out.with_suffix('.png'), width, height, 'little', out.with_suffix('.json'))
+        return out.with_suffix('.png'), metadata
 
     def cleanup(self):
         if self.attached:
@@ -326,9 +416,8 @@ def run(args, log):
         session.entry()
         outdir = ROOT / 'tests/results/camera-captures'
         outdir.mkdir(parents=True, exist_ok=True)
-        out = outdir / (time.strftime('%Y%m%d-%H%M%S') + '-' + uuid.uuid4().hex[:8])
-        metadata = session.capture(out, hashlib.sha256(elf.read_bytes()).hexdigest())
-        return out.with_suffix('.png'), metadata
+        return capture_series(session, outdir, hashlib.sha256(elf.read_bytes()).hexdigest(),
+                              args.label, args.count, args.interval)
     finally:
         original = sys.exc_info()[0] is not None
         cleanup_error = None
@@ -369,11 +458,20 @@ def run(args, log):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--probe', help='ST-LINK serial number')
+    parser.add_argument('--label', nargs='?', const=os.environ.get('VERIFEYE_CAPTURE_LABEL', ''),
+                        type=class_label, help='class name for numbered capture files')
     parser.add_argument('--no-open', action='store_true')
+    parser.add_argument('--count', type=positive_count, default=1,
+                        help='number of fresh frames per connection (default: 1)')
+    parser.add_argument('--interval', type=capture_interval, default=5,
+                        help='repositioning pause in seconds after saving each frame (default: 5)')
     args = parser.parse_args()
     log = deque(maxlen=2000)
     try:
         png, metadata = run(args, log)
+    except KeyboardInterrupt:
+        print('\nCapture stopped. Previously saved frames are retained.', file=sys.stderr)
+        return 130
     except Exception as error:
         folder = ROOT / 'tests/results/camera-captures'
         folder.mkdir(parents=True, exist_ok=True)
@@ -381,7 +479,7 @@ def main():
         path.write_text(str(error) + '\n' + '\n'.join(log), encoding='utf-8')
         print(f'Camera: {error}\nDiagnostics: {path}', file=sys.stderr)
         return 1
-    print(f"Captured frame {metadata['sequence']}: {metadata['width']}x{metadata['height']}, {metadata['capture_elapsed_us'] / 1000:g} ms\nSaved: {png}")
+    print(f'Done: {args.count} frame(s) saved.', flush=True)
     if not args.no_open and os.name == 'nt':
         try:
             os.startfile(str(png))

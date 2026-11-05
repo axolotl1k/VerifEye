@@ -1,5 +1,7 @@
 firmware/build/
 tests/build/
+tests/results/camera-captures/
+tests/__pycache__/
 tools/__pycache__/
 *.elf
 *.bin
