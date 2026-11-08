@@ -1,4 +1,6 @@
 #include "app.h"
+#include "console.h"
+#include "storage.h"
 
 #include "servo.h"
 #include "photoresistor.h"
@@ -20,7 +22,6 @@
 #include <string.h>
 
 #define W25Q64_EXPECTED_JEDEC_ID (0xEF4017U)
-#define FLASH_TEST_SECTOR_ADDR   (0x7F0000U)
 
 static servo_t servo;
 static photoresistor_t photoresistor;
@@ -30,6 +31,8 @@ static ov5640_t camera;
 
 static button_t trigger_button;
 static button_t mode_button;
+static storage_result_t storage_state;
+static uint16_t manual_gate_angle;
 
 static bool flash_run_self_test(uint32_t *out_id)
 {
@@ -41,40 +44,19 @@ static bool flash_run_self_test(uint32_t *out_id)
         *out_id = id;
     }
 
-    if (!id_read || id != W25Q64_EXPECTED_JEDEC_ID)
-    {
-        return false;
-    }
+    return id_read && id == W25Q64_EXPECTED_JEDEC_ID;
+}
 
-    if (!w25q64_erase_sector(&flash, FLASH_TEST_SECTOR_ADDR))
-    {
-        return false;
-    }
+static bool console_flash_ready(void)
+{
+    return flash_run_self_test(NULL);
+}
 
-    const uint8_t pattern_tx[] = {
-        0xDEU, 0xADU, 0xBEU, 0xEFU,
-        0x01U, 0x02U, 0x03U, 0x04U
-    };
-
-    uint8_t pattern_rx[sizeof(pattern_tx)] = {0};
-
-    if (!w25q64_program_page(&flash,
-                             FLASH_TEST_SECTOR_ADDR,
-                             pattern_tx,
-                             sizeof(pattern_tx)))
-    {
-        return false;
-    }
-
-    if (!w25q64_read(&flash,
-                     FLASH_TEST_SECTOR_ADDR,
-                     pattern_rx,
-                     sizeof(pattern_rx)))
-    {
-        return false;
-    }
-
-    return memcmp(pattern_tx, pattern_rx, sizeof(pattern_tx)) == 0;
+static bool console_set_gate(uint16_t angle)
+{
+    if (!servo_set_angle(&servo, angle)) { return false; }
+    manual_gate_angle = angle;
+    return true;
 }
 
 bool app_init(void)
@@ -134,6 +116,10 @@ bool app_init(void)
     uint32_t flash_id = 0U;
     const bool flash_ok = flash_run_self_test(&flash_id);
 
+    storage_state = flash_ok ? storage_init(&flash) : STORAGE_IO;
+    const bool storage_ok = storage_state == STORAGE_OK;
+    if (!storage_ok) { platform_leds_set(false, false, true); }
+
     const bool uart_ok = platform_uart_start();
     const bool servo_ok = platform_servo_start();
 
@@ -142,26 +128,42 @@ bool app_init(void)
     printf("============================================================\r\n");
     printf(" Camera    | status=%-5s id=0x%04X check=chip_id\r\n",
            camera_ok ? "OK" : "ERROR", (unsigned int)cam_id);
-    printf(" Flash     | status=%-5s id=0x%06lX check=write_read\r\n",
+    printf(" Flash     | status=%-5s id=0x%06lX check=chip_id\r\n",
            flash_ok ? "OK" : "ERROR", (unsigned long)flash_id);
-    printf(" UART2     | status=%-5s check=rx_start baud=115200\r\n",
+    printf(" LittleFS  | status=%s check=mount_and_directories\r\n",
+           storage_result_text(storage_state));
+    printf(" USART2    | status=%-5s check=rx_start baud=115200\r\n",
            uart_ok ? "OK" : "ERROR");
     printf(" Servo     | status=%-5s check=pwm_start target_deg=90\r\n",
            servo_ok ? "OK" : "ERROR");
     printf("------------------------------------------------------------\r\n");
     printf(" Bring-up  | status=%s\r\n",
-           camera_ok && flash_ok && uart_ok && servo_ok
+           camera_ok && flash_ok && storage_ok && uart_ok && servo_ok
                ? "OK" : "ERROR");
     printf("============================================================\r\n\r\n");
 
     fflush(stdout);
+
+    char startup[160];
+    (void)snprintf(startup, sizeof(startup),
+                   "STAT startup camera=%s flash=%s littlefs=%s servo=%s result=%s\r\n",
+                   camera_ok ? "OK" : "ERROR", flash_ok ? "OK" : "ERROR",
+                   storage_result_text(storage_state), servo_ok ? "OK" : "ERROR",
+                   camera_ok && flash_ok && storage_ok && uart_ok && servo_ok ? "OK" : "DEGRADED");
+    const bool report_ok = platform_uart_log_write_bytes(startup, strlen(startup));
+    if (!report_ok) {
+        printf("[USART3 TX] status=ERROR check=startup_report\r\n");
+        fflush(stdout);
+    }
 
     platform_button_event_t trigger, mode;
     platform_buttons_init(&trigger, &mode);
     button_init(&trigger_button, trigger.pressed, trigger.changed_at_ms, 30U);
     button_init(&mode_button, mode.pressed, mode.changed_at_ms, 30U);
 
-    return servo_ok;
+    manual_gate_angle = 0U;
+    console_init(&storage_state, console_flash_ready, console_set_gate);
+    return servo_ok && uart_ok && report_ok;
 }
 
 void app_process(uint32_t now_ms)
@@ -192,43 +194,20 @@ void app_process(uint32_t now_ms)
         fflush(stdout);
     }
 
-    char line[PLATFORM_UART_LINE_CAPACITY];
-
-    if (platform_uart_read_line(line, sizeof(line)))
-    {
-        printf("\r\n[UART2 RX] %s\r\n", line);
-        fflush(stdout);
-
-        bool echo_ok = platform_uart_write("STM32 Received: ");
-
-        if (echo_ok)
-        {
-            echo_ok = platform_uart_write(line);
-        }
-
-        if (echo_ok)
-        {
-            echo_ok = platform_uart_write("\r\n");
-        }
-
-        if (!echo_ok)
-        {
-            printf("[UART2 TX] status=ERROR check=echo_tx\r\n");
-            fflush(stdout);
-        }
-    }
+    console_process();
 
     if ((uint32_t)(now_ms - last_status_block_ms) >= 2000U)
     {
         last_status_block_ms = now_ms;
 
-        servo_high = !servo_high;
-        const uint16_t angle = servo_high ? 45U : 135U;
-        const bool servo_ok = servo_set_angle(&servo, angle);
+        servo_high = storage_state == STORAGE_OK && !servo_high;
+        const uint16_t angle = manual_gate_angle != 0U ? manual_gate_angle : (servo_high ? 45U : 135U);
+        const bool servo_ok = storage_state == STORAGE_OK &&
+                              (manual_gate_angle != 0U || servo_set_angle(&servo, angle));
 
-        platform_leds_set(led_step == 0U,
-                          led_step == 1U,
-                          led_step == 2U);
+        platform_leds_set(storage_state == STORAGE_OK && led_step == 0U,
+                          storage_state == STORAGE_OK && led_step == 1U,
+                          storage_state != STORAGE_OK || led_step == 2U);
 
         backlight_high = !backlight_high;
         const uint8_t percent = backlight_high ? 75U : 25U;
@@ -260,6 +239,7 @@ void app_process(uint32_t now_ms)
                camera_ok ? "OK" : "ERROR", (unsigned int)cam_id);
         printf(" Flash     | status=%-5s id=0x%06lX check=chip_id\r\n",
                flash_ok ? "OK" : "ERROR", (unsigned long)flash_id);
+        printf(" LittleFS  | status=%s\r\n", storage_result_text(storage_state));
 
         if (photo_ok)
         {

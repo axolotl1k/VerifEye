@@ -3,11 +3,22 @@
 
 #include <stdbool.h>
 #include <stddef.h>
+#include <stdint.h>
 
 #define PLATFORM_UART_LINE_CAPACITY 128U
 
+typedef struct {
+    uint32_t overflow_lines;
+    uint32_t dropped_lines;
+    uint32_t rx_errors;
+} platform_uart_stats_t;
+
+platform_uart_stats_t platform_uart_get_stats(void);
+void platform_uart_reset_stats(void);
 bool platform_uart_start(void);
 bool platform_uart_read_line(char *buffer, size_t capacity);
 bool platform_uart_write(const char *text);
+bool platform_uart_write_bytes(const void *data, size_t size);
+bool platform_uart_log_write_bytes(const void *data, size_t size);
 
 #endif

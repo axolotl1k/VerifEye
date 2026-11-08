@@ -8,10 +8,25 @@ VerifEye — навчальний проєкт системи оптичної �
 docker build -t stm32-build -f docker/Dockerfile .
 make build
 make flash
-make monitor PORT=COM6
+make monitor PORT=COM3
 ```
 
-Для Windows утиліти можна встановити через `scripts/setup-windows.ps1`. Порт у команді `make monitor` потрібно замінити на порт своєї плати.
+Для Windows утиліти можна встановити через `scripts/setup-windows.ps1`. Для команд у `make monitor` вкажи COM-порт FT232RL (USART2). Стартовий звіт і діагностику можна читати окремо через ST-LINK Virtual COM Port (USART3). Обидва порти працюють на 115200 бод, 8N1.
+
+## Консоль LittleFS
+
+Запусти `make monitor PORT=COM3` або відкрий COM-порт FT232RL у PuTTY на 115200 бод, 8N1. У терміналі плати виконай `help` для списку команд.
+
+```text
+ls
+mkdir /notes
+cd /notes
+write sample.txt First line
+append sample.txt Second line
+cat sample.txt
+```
+
+`write` створює новий файл, `append` додає рядок. `mv` переміщує файл у вільний шлях. Для видалення потрібні `rm confirm <file>` або `rmdir confirm <empty-directory>`. Форматування запускається послідовністю `format`, `format confirm` і замінює весь вміст LittleFS.
 
 ## Документація
 

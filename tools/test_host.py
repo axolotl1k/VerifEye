@@ -1,0 +1,68 @@
+#!/usr/bin/env python3
+import argparse
+from pathlib import Path
+import os
+import subprocess
+import sys
+
+ROOT = Path(__file__).resolve().parents[1]
+
+
+def main():
+    parser = argparse.ArgumentParser(description="Compile and run the existing Unity suites on Windows or Unix without a shell.")
+    parser.add_argument("--cc", default=os.environ.get("HOST_CC", "gcc"))
+    parser.add_argument("--unity", type=Path, default=Path("tests/vendor/Unity"))
+    args = parser.parse_args()
+    unity = args.unity.resolve()
+    if not (unity / "src/unity.c").is_file():
+        parser.error("Unity is absent. In the actual checkout run git submodule update --init --recursive, "
+                     "or supply --unity pointing to an official Unity source directory.")
+    build = ROOT / "tests/build/legacy"
+    build.mkdir(parents=True, exist_ok=True)
+    for path in (ROOT / "tests/build").rglob("*.gcda"):
+        path.unlink()
+    includes = [f"-I{unity / 'src'}", "-Ifirmware/Devices/Inc", "-Ifirmware/App/Inc",
+                "-Ifirmware/Platform/Inc", "-Itests/support"]
+    flags = ["-std=c11", "-O0", "-g", "-Wall", "-Wextra", "-Werror", "--coverage"]
+    groups = {
+        "devices": sorted(str(p.relative_to(ROOT)).replace("\\", "/")
+                          for p in (ROOT / "firmware/Devices/Src").glob("*.c")) + [
+            "tests/test_main.c", "tests/test_servo.c", "tests/test_backlight.c",
+            "tests/test_photoresistor.c", "tests/test_button.c", "tests/test_camera.c",
+            "tests/test_flash.c", "tests/support/fake_flash.c"],
+        "app": ["firmware/Devices/Src/button.c", "firmware/App/Src/app.c",
+                "firmware/App/Src/console.c",
+                "tests/test_app.c", "tests/support/app_fakes.c"],
+        "button_exti": ["firmware/Devices/Src/button.c",
+                        "firmware/Platform/Src/platform_buttons.c", "tests/test_button_exti.c"],
+    }
+    unity_object = build / "unity.o"
+    subprocess.run([args.cc, f"-I{unity / 'src'}", "-std=c11", "-O0", "-g", "-c",
+                    str(unity / "src/unity.c"), "-o", str(unity_object)], cwd=ROOT, check=True)
+    executables = []
+    for group, sources in groups.items():
+        objects = []
+        for source in sources:
+            obj = build / group / Path(source).with_suffix(".o")
+            obj.parent.mkdir(parents=True, exist_ok=True)
+            extra = []
+            if source in ("firmware/App/Src/app.c", "firmware/App/Src/console.c"):
+                extra += ["-include", "tests/support/app_stdio.h"]
+            if group == "button_exti":
+                extra += ["-Itests/support/buttons_hal"]
+            subprocess.run([args.cc, *includes, *flags, *extra, "-c", source, "-o", str(obj)],
+                           cwd=ROOT, check=True)
+            objects.append(str(obj))
+        exe = build / (f"test_{group}" + (".exe" if os.name == "nt" else ""))
+        subprocess.run([args.cc, *objects, str(unity_object), "--coverage", "-o", str(exe)],
+                       cwd=ROOT, check=True)
+        executables.append(exe)
+    for exe in executables:
+        subprocess.run([str(exe)], cwd=ROOT, check=True)
+    for runner in ["test_storage.py"]:
+        subprocess.run([sys.executable, str(ROOT / "tools" / runner), "--cc", args.cc],
+                       cwd=ROOT, check=True)
+
+
+if __name__ == "__main__":
+    main()
