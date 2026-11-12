@@ -12,6 +12,7 @@ typedef enum {
 } stream_t;
 
 static storage_result_t *storage_status;
+static const inspection_t *inspection;
 static bool (*flash_ready)(void);
 static bool (*set_gate)(uint16_t);
 static char current_dir[STORAGE_PATH_CAPACITY];
@@ -276,18 +277,26 @@ static void command_gate(char *args)
         angle = angle * 10U + (unsigned)(*digit - '0');
     }
     if (*args != '\0' || angle < 45U || angle > 135U) { reply("Usage: gate <45..135>\r\n"); }
-    else if (*storage_status != STORAGE_OK) { reply("gate: FAULT\r\n"); }
+    else if (*storage_status != STORAGE_OK || inspection->state == INS_FAULT) { reply("gate: FAULT\r\n"); }
+    else if (inspection->beam_known && inspection->blocked) { reply("gate: BUSY\r\n"); }
     else if (!set_gate((uint16_t)angle)) { reply("gate: IO_ERROR\r\n"); }
 }
 
 static void command_status(const char *command, char *args)
 {
-    char line[STORAGE_PATH_CAPACITY + 100U];
+    char line[STORAGE_PATH_CAPACITY + 240U];
     if (strcmp(command, "status") == 0 && *args == '\0')
     {
-        (void)snprintf(line, sizeof(line), "status: littlefs=%s mounted=%u read_only=%u cwd=%s\r\n",
+        (void)snprintf(line, sizeof(line),
+                       "status: littlefs=%s mounted=%u read_only=%u cwd=%s\r\n"
+                       "inspection=%s mode=%s error=%s raw=%u beam=%s camera=%s inference=%s\r\n",
                        storage_result_text(*storage_status), (unsigned)platform_storage_mounted(),
-                       (unsigned)platform_storage_read_only(), current_dir);
+                       (unsigned)platform_storage_read_only(), current_dir,
+                       inspection_state_name(inspection->state), inspection->automatic ? "AUTO" : "MANUAL",
+                       inspection_error_name(inspection->error), (unsigned)inspection->sensor_raw,
+                       !inspection->beam_known ? "UNCALIBRATED" : inspection->blocked ? "BLOCKED" : "CLEAR",
+                       inspection->services->camera_available ? "READY" : "UNAVAILABLE",
+                       inspection->services->inference_available ? "READY" : "UNAVAILABLE");
     }
     else if (strcmp(command, "stats") == 0 && *args == '\0')
     {
@@ -309,6 +318,19 @@ static void command_status(const char *command, char *args)
     reply(line);
 }
 
+static bool inspection_uses_devices(const char *command)
+{
+    static const char *const commands[] = {
+        "ls", "cd", "cat", "mkdir", "write", "append", "mv", "rm", "rmdir",
+        "format", "gate", "snap", "storage"
+    };
+    for (size_t i = 0U; i < sizeof(commands) / sizeof(commands[0]); ++i)
+    {
+        if (strcmp(command, commands[i]) == 0) { return true; }
+    }
+    return false;
+}
+
 static void dispatch(char *line)
 {
     const bool armed = format_pending;
@@ -317,6 +339,11 @@ static void dispatch(char *line)
     const char *command = take_word(&args);
 
     if (*command == '\0') { return; }
+    if (!inspection_quiescent(inspection) && inspection_uses_devices(command))
+    {
+        result(command, STORAGE_BUSY);
+        return;
+    }
     if (strcmp(command, "help") == 0 && *args == '\0')
     {
         reply("help | status | pwd | cd [dir] | ls [dir] | cat <file> | mkdir <dir>\r\n"
@@ -355,16 +382,23 @@ static void dispatch(char *line)
     }
 }
 
-void console_init(storage_result_t *status, bool (*is_flash_ready)(void),
+void console_init(storage_result_t *status, const inspection_t *machine,
+                  bool (*is_flash_ready)(void),
                   bool (*set_gate_angle)(uint16_t))
 {
     storage_status = status;
+    inspection = machine;
     flash_ready = is_flash_ready;
     set_gate = set_gate_angle;
     strcpy(current_dir, "/");
     stream = STREAM_NONE;
     format_pending = false;
     show_prompt();
+}
+
+bool console_busy(void)
+{
+    return stream != STREAM_NONE;
 }
 
 void console_process(void)

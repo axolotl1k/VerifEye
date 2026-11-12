@@ -28,6 +28,7 @@ typedef struct {
     int32_t peak_score;
     uint32_t score_scale;
     uint32_t error_code;
+    const char *error_name;
 } storage_sort_record_t;
 
 storage_result_t storage_append_sort(const storage_sort_record_t *record);

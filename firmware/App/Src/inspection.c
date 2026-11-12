@@ -1,0 +1,330 @@
+#include "inspection.h"
+
+#include <string.h>
+
+#define JAM_LIMIT_MS 2500U
+#define ADC_MAX 4095U
+
+static void enter(inspection_t *s, inspection_state_t state, uint32_t now)
+{
+    s->state = state;
+    s->entered_ms = now;
+    if (s->services->state_changed != NULL)
+    {
+        s->services->state_changed(state, now, s->services->simulation);
+    }
+}
+
+static bool light_off(inspection_t *s)
+{
+    if (!s->light_on) { return true; }
+    if (!s->io->light(s->ambient, false)) { return false; }
+    s->light_on = false;
+    return true;
+}
+
+static void fault(inspection_t *s, inspection_error_t error, uint32_t now)
+{
+    if (s->state == INS_FAULT) { return; }
+    s->error = error;
+    s->error_pending = true;
+    s->gate_watch = false;
+    s->io->indicate(INS_LED_FAULT);
+    (void)light_off(s);
+    enter(s, INS_FAULT, now);
+}
+
+static bool release_frame(inspection_t *s)
+{
+    if (!s->held) { return true; }
+    if (s->services->frame_release(s->frame.sequence) != INS_OK) { return false; }
+    s->held = false;
+    return true;
+}
+
+static void update_beam(inspection_t *s, uint16_t raw)
+{
+    s->sensor_raw = raw;
+    if (!s->config.sensor_calibrated) { return; }
+    const bool low = s->config.blocked_when_low;
+    if (low ? raw <= s->config.block_threshold : raw >= s->config.block_threshold)
+    {
+        s->blocked = true;
+        s->beam_known = true;
+    }
+    else if (low ? raw >= s->config.clear_threshold : raw <= s->config.clear_threshold)
+    {
+        s->blocked = false;
+        s->beam_known = true;
+        s->ambient = raw;
+    }
+    if (s->beam_known && !s->blocked)
+    {
+        if (!inspection_active(s)) { s->armed = true; }
+        s->gate_watch = false;
+    }
+}
+
+static bool frame_valid(const inspection_t *s)
+{
+    const inspection_frame_t *frame = &s->frame;
+    return frame->pixels != NULL && frame->width != 0U && frame->height != 0U &&
+           frame->stride >= 2U * frame->width && frame->bytes <= 153600U &&
+           frame->bytes == (size_t)frame->height * frame->stride &&
+           frame->format == INS_RGB565_LE && frame->synthetic == s->services->simulation;
+}
+
+static void start(inspection_t *s, const inspection_input_t *in, uint32_t now)
+{
+    uint32_t sequence = s->record.sequence + 1U;
+    s->record = (inspection_record_t){.sequence = sequence, .trigger_ms = now,
+                                    .prediction.marker_class = UINT8_MAX};
+    s->frame = (inspection_frame_t){0};
+    s->armed = false;
+    if (!s->services->camera_available) { fault(s, INS_ERR_CAMERA_UNAVAILABLE, now); }
+    else if (!s->services->inference_available) { fault(s, INS_ERR_INFERENCE_UNAVAILABLE, now); }
+    else if (!s->beam_known) { fault(s, INS_ERR_SENSOR_UNCALIBRATED, now); }
+    else if (!in->storage_ready) { fault(s, INS_ERR_STORAGE, now); }
+    else if (s->config.allowed_markers == 0U) { fault(s, INS_ERR_POLICY, now); }
+    else
+    {
+        s->light_on = true;
+        if (!s->io->light(s->ambient, true)) { fault(s, INS_ERR_LIGHT, now); return; }
+        s->io->indicate(INS_LED_BUSY);
+        enter(s, INS_LIGHT_PREPARE, now);
+    }
+}
+
+static void process_fault(inspection_t *s, const inspection_input_t *in, uint32_t now)
+{
+    if (s->request_pending)
+    {
+        inspection_result_t r = s->services->frame_get(&s->frame);
+        if (r == INS_OK) { s->held = true; }
+        if (r != INS_BUSY && r != INS_NOT_READY) { s->request_pending = false; }
+    }
+    (void)release_frame(s);
+    bool lights_safe = light_off(s);
+    if (s->error_pending && !in->console_busy && in->storage_ready)
+    {
+        inspection_record_t event = s->record;
+        event.outcome = INS_ERROR;
+        event.error = s->error;
+        event.completed_ms = s->entered_ms;
+        inspection_result_t r = s->io->store(&event, NULL);
+        if (r != INS_BUSY) { s->error_pending = false; }
+    }
+    if (in->acknowledge && !in->stop && in->sensor_ok && in->storage_ready && lights_safe &&
+        (!s->config.sensor_calibrated || (s->beam_known && !s->blocked)) &&
+        !s->held && !s->request_pending && !s->error_pending)
+    {
+        if (s->gate_displaced && !s->io->gate(s->config.neutral_angle)) { return; }
+        s->gate_displaced = false;
+        s->error = INS_ERR_NONE;
+        s->io->indicate(INS_LED_IDLE);
+        enter(s, INS_IDLE, now);
+    }
+}
+
+static void process_capture(inspection_t *s, uint32_t now)
+{
+    inspection_result_t r = s->services->frame_get(&s->frame);
+    const uint32_t elapsed = now - s->entered_ms;
+    if (r == INS_OK)
+    {
+        s->request_pending = false;
+        s->held = true;
+        if (elapsed > s->config.capture_timeout_ms) { fault(s, INS_ERR_CAPTURE_TIMEOUT, now); }
+        else if (!frame_valid(s)) { fault(s, INS_ERR_CAMERA, now); }
+        else if (!light_off(s)) { fault(s, INS_ERR_LIGHT, now); }
+        else { enter(s, INS_INFER, now); }
+    }
+    else if (r != INS_BUSY && r != INS_NOT_READY)
+    {
+        s->request_pending = false;
+        fault(s, r == INS_TIMEOUT ? INS_ERR_CAPTURE_TIMEOUT : INS_ERR_CAMERA, now);
+    }
+    else if (elapsed >= s->config.capture_timeout_ms)
+    {
+        fault(s, INS_ERR_CAPTURE_TIMEOUT, now);
+    }
+}
+
+static void process_inference(inspection_t *s, uint32_t now)
+{
+    inspection_prediction_t *p = &s->record.prediction;
+    inspection_result_t r = s->services->infer(&s->frame, p);
+    if (r != INS_OK || !p->valid || p->model_used == s->services->simulation ||
+        p->frame_sequence != s->frame.sequence || p->marker_class >= 16U ||
+        p->score_scale != s->config.score_scale || p->peak_score < s->config.min_peak_score)
+    {
+        fault(s, r == INS_UNAVAILABLE ? INS_ERR_INFERENCE_UNAVAILABLE : INS_ERR_INFERENCE, now);
+        return;
+    }
+    if (s->services->inference_finished != NULL)
+    {
+        s->services->inference_finished(now, p->duration_us, s->services->simulation);
+    }
+    s->record.outcome = (s->config.allowed_markers & (1U << p->marker_class)) ? INS_PASS : INS_REJECT;
+    enter(s, INS_SORT, now);
+}
+
+bool inspection_init(inspection_t *s, const inspection_config_t *config,
+                     const inspection_services_t *services, const inspection_io_t *io)
+{
+    if (s == NULL || config == NULL || services == NULL || io == NULL ||
+        io->light == NULL || io->gate == NULL || io->store == NULL || io->indicate == NULL ||
+        (services->camera_available && (services->camera_process == NULL ||
+         services->capture_request == NULL || services->frame_get == NULL || services->frame_release == NULL)) ||
+        (services->inference_available && services->infer == NULL) ||
+        config->score_scale == 0U || config->capture_timeout_ms == 0U || config->capture_timeout_ms > 100U ||
+        config->settle_ms > 1000U || config->storage_timeout_ms == 0U || config->storage_timeout_ms > 60000U ||
+        config->pass_angle < 45U || config->pass_angle > 135U ||
+        config->reject_angle < 45U || config->reject_angle > 135U ||
+        config->neutral_angle < 45U || config->neutral_angle > 135U ||
+        config->pass_angle == config->reject_angle || config->neutral_angle == config->pass_angle ||
+        config->neutral_angle == config->reject_angle ||
+        (config->sensor_calibrated && (config->block_threshold > ADC_MAX || config->clear_threshold > ADC_MAX ||
+         (config->blocked_when_low ? config->block_threshold >= config->clear_threshold :
+                                    config->block_threshold <= config->clear_threshold))))
+    {
+        return false;
+    }
+
+    memset(s, 0, sizeof(*s));
+    s->config = *config;
+    s->services = services;
+    s->io = io;
+    s->io->indicate(INS_LED_IDLE);
+    return true;
+}
+
+void inspection_process(inspection_t *s, const inspection_input_t *in, uint32_t now)
+{
+    if (s->services->camera_process != NULL) { s->services->camera_process(); }
+    if (in->sensor_ok) { update_beam(s, in->sensor_raw); }
+    else
+    {
+        s->beam_known = false;
+        s->armed = false;
+    }
+
+    if (in->stop) { fault(s, INS_ERR_STOP, now); }
+    else if (!in->sensor_ok) { fault(s, INS_ERR_SENSOR, now); }
+    else if (s->gate_watch && s->blocked && (uint32_t)(now - s->gate_ms) > JAM_LIMIT_MS)
+    {
+        fault(s, INS_ERR_CONVEYOR_JAM, now);
+    }
+    if (!in->storage_ready && inspection_active(s)) { fault(s, INS_ERR_STORAGE, now); }
+    if (s->state == INS_FAULT) { process_fault(s, in, now); return; }
+
+    switch (s->state)
+    {
+    case INS_IDLE:
+        if (in->toggle_mode) { s->automatic = !s->automatic; }
+        if (!in->console_busy && (s->automatic ? s->beam_known && s->blocked && s->armed : in->trigger))
+        {
+            start(s, in, now);
+        }
+        break;
+    case INS_LIGHT_PREPARE:
+        if ((uint32_t)(now - s->entered_ms) >= s->config.settle_ms)
+        {
+            inspection_result_t r = s->services->capture_request();
+            if (r == INS_OK)
+            {
+                s->request_pending = true;
+                enter(s, INS_CAPTURE_WAIT, now);
+            }
+            else if (r != INS_BUSY) { fault(s, INS_ERR_CAMERA, now); }
+            else if ((uint32_t)(now - s->entered_ms) >= s->config.settle_ms + s->config.capture_timeout_ms)
+            {
+                fault(s, INS_ERR_CAPTURE_TIMEOUT, now);
+            }
+        }
+        break;
+    case INS_CAPTURE_WAIT:
+        process_capture(s, now);
+        break;
+    case INS_INFER:
+        process_inference(s, now);
+        break;
+    case INS_SORT:
+        if (!s->io->gate(s->record.outcome == INS_PASS ? s->config.pass_angle : s->config.reject_angle))
+        {
+            fault(s, INS_ERR_SERVO, now);
+        }
+        else
+        {
+            s->gate_displaced = true;
+            s->gate_watch = s->blocked;
+            s->gate_ms = now;
+            s->record.completed_ms = now;
+            s->io->indicate(s->record.outcome == INS_PASS ? INS_LED_PASS : INS_LED_REJECT);
+            enter(s, INS_LOG, now);
+        }
+        break;
+    case INS_LOG:
+    {
+        inspection_result_t r = s->io->store(&s->record, &s->frame);
+        if (r == INS_OK)
+        {
+            if (!release_frame(s)) { fault(s, INS_ERR_RELEASE, now); }
+            else
+            {
+                ++s->completed;
+                enter(s, INS_WAIT_CLEAR, now);
+            }
+        }
+        else if (r != INS_BUSY || (uint32_t)(now - s->entered_ms) >= s->config.storage_timeout_ms)
+        {
+            fault(s, INS_ERR_STORAGE, now);
+        }
+        break;
+    }
+    case INS_WAIT_CLEAR:
+        if (s->beam_known && !s->blocked)
+        {
+            if (!s->io->gate(s->config.neutral_angle)) { fault(s, INS_ERR_SERVO, now); }
+            else
+            {
+                s->gate_displaced = false;
+                s->armed = true;
+                s->io->indicate(INS_LED_IDLE);
+                enter(s, INS_IDLE, now);
+            }
+        }
+        break;
+    case INS_FAULT:
+        break;
+    }
+}
+
+bool inspection_active(const inspection_t *s)
+{
+    return s->state != INS_IDLE && s->state != INS_FAULT;
+}
+
+bool inspection_quiescent(const inspection_t *s)
+{
+    return !inspection_active(s) && !s->held && !s->request_pending;
+}
+
+const char *inspection_state_name(inspection_state_t state)
+{
+    static const char *const names[] = {
+        "IDLE", "LIGHT_PREPARE", "CAPTURE_WAIT", "INFER", "SORT", "LOG", "WAIT_CLEAR", "FAULT"
+    };
+    return (unsigned)state < sizeof(names) / sizeof(names[0]) ? names[state] : "UNKNOWN";
+}
+
+const char *inspection_error_name(inspection_error_t error)
+{
+    static const char *const names[] = {
+        "NONE", "ERR_STOP", "ERR_SENSOR", "ERR_SENSOR_UNCALIBRATED", "ERR_LIGHT",
+        "ERR_CAMERA_UNAVAILABLE", "ERR_CAMERA", "ERR_CAPTURE_TIMEOUT",
+        "ERR_INFERENCE_UNAVAILABLE", "ERR_INFERENCE", "ERR_POLICY",
+        "ERR_SERVO", "ERR_STORAGE", "ERR_RELEASE", "ERR_CONVEYOR_JAM"
+    };
+    return (unsigned)error < sizeof(names) / sizeof(names[0]) ? names[error] : "UNKNOWN";
+}

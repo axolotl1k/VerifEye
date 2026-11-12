@@ -19,7 +19,8 @@
 enum app_failure app_failure;
 char app_log[32768];
 unsigned app_adc_reads, app_flash_reads, app_camera_reads, app_led_calls;
-unsigned app_flash_mutations;
+unsigned app_flash_mutations, app_sort_writes;
+const char *app_sort_error;
 unsigned app_storage_init_calls, app_storage_provision_calls;
 storage_result_t app_provision_result, app_check_result, app_cat_read_result;
 unsigned app_check_calls, app_cat_close_calls;
@@ -44,6 +45,8 @@ void app_fakes_reset(void)
     app_adc_reads = 0;
     app_flash_reads = 0;
     app_flash_mutations = 0;
+    app_sort_writes = 0;
+    app_sort_error = NULL;
     app_storage_init_calls = 0;
     app_storage_provision_calls = 0;
     app_provision_result = STORAGE_OK;
@@ -106,6 +109,19 @@ storage_result_t storage_provision(void)
 storage_result_t storage_reformat(void)
 {
     return storage_provision();
+}
+
+storage_result_t storage_append_sort(const storage_sort_record_t *record)
+{
+    ++app_sort_writes;
+    app_sort_error = record->error_name;
+    return app_check_result;
+}
+
+storage_result_t storage_save_defect(const storage_rgb565_frame_t *frame)
+{
+    (void)frame;
+    return app_check_result;
 }
 
 storage_result_t storage_write_check(void)

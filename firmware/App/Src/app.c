@@ -1,5 +1,6 @@
 #include "app.h"
 #include "console.h"
+#include "inspection.h"
 #include "storage.h"
 
 #include "servo.h"
@@ -32,7 +33,23 @@ static ov5640_t camera;
 static button_t trigger_button;
 static button_t mode_button;
 static storage_result_t storage_state;
-static uint16_t manual_gate_angle;
+static inspection_t inspection;
+static uint32_t last_adc_ms, mode_pressed_ms;
+static uint16_t sensor_raw;
+static bool sensor_sampled, sensor_ok, mode_stop;
+
+static const inspection_config_t inspection_config = {
+    .sensor_calibrated = false,
+    .blocked_when_low = true,
+    .allowed_markers = 0U,
+    .pass_angle = 135U,
+    .reject_angle = 45U,
+    .neutral_angle = 90U,
+    .score_scale = 1000U,
+    .settle_ms = 10U,
+    .capture_timeout_ms = 100U,
+    .storage_timeout_ms = 500U,
+};
 
 static bool flash_run_self_test(uint32_t *out_id)
 {
@@ -52,12 +69,75 @@ static bool console_flash_ready(void)
     return flash_run_self_test(NULL);
 }
 
-static bool console_set_gate(uint16_t angle)
+static bool set_gate(uint16_t angle)
 {
-    if (!servo_set_angle(&servo, angle)) { return false; }
-    manual_gate_angle = angle;
-    return true;
+    return servo_set_angle(&servo, angle);
 }
+
+static bool inspection_light(uint16_t ambient, bool enabled)
+{
+    uint8_t percent = 0U;
+    if (enabled)
+    {
+        uint16_t darkness = inspection_config.blocked_when_low ? 4095U - ambient : ambient;
+        percent = (uint8_t)(25U + (50U * darkness) / 4095U);
+    }
+    return backlight_set_percent(&backlight, percent);
+}
+
+static void inspection_led(inspection_led_t led)
+{
+    platform_leds_set(led == INS_LED_PASS, led == INS_LED_BUSY,
+                      led == INS_LED_REJECT || led == INS_LED_FAULT || storage_state != STORAGE_OK);
+}
+
+static inspection_result_t store_result(storage_result_t result)
+{
+    if (result == STORAGE_BUSY) { return INS_BUSY; }
+    if (result == STORAGE_OK) { return INS_OK; }
+    if (result == STORAGE_IO || result == STORAGE_NO_SPACE || result == STORAGE_CORRUPT ||
+        result == STORAGE_READ_ONLY || result == STORAGE_NOT_MOUNTED)
+    {
+        storage_state = result;
+    }
+    return INS_IO;
+}
+
+static inspection_result_t store_inspection(const inspection_record_t *record,
+                                             const inspection_frame_t *frame)
+{
+    if (frame != NULL && record->outcome == INS_REJECT)
+    {
+        const storage_rgb565_frame_t defect = {
+            .pixels = frame->pixels, .bytes = frame->bytes, .sequence = frame->sequence,
+            .captured_ms = frame->captured_ms, .width = frame->width, .height = frame->height,
+            .stride = frame->stride,
+        };
+        storage_result_t status = storage_save_defect(&defect);
+        if (status != STORAGE_OK) { return store_result(status); }
+    }
+
+    const inspection_prediction_t *prediction = &record->prediction;
+    const storage_sort_record_t row = {
+        .sequence = record->sequence, .trigger_ms = record->trigger_ms,
+        .completed_ms = record->completed_ms,
+        .marker_class_id = prediction->valid && prediction->marker_class < 16U ?
+                           prediction->marker_class : STORAGE_MARKER_UNKNOWN,
+        .outcome = record->outcome == INS_PASS ? STORAGE_SORT_PASS :
+                   record->outcome == INS_REJECT ? STORAGE_SORT_REJECT : STORAGE_SORT_ERROR,
+        .peak_score = prediction->valid ? prediction->peak_score : 0,
+        .score_scale = prediction->valid ? prediction->score_scale : 0U,
+        .error_name = record->error == INS_ERR_NONE ? NULL : inspection_error_name(record->error),
+    };
+    return store_result(storage_append_sort(&row));
+}
+
+static const inspection_io_t inspection_io = {
+    .light = inspection_light,
+    .gate = set_gate,
+    .store = store_inspection,
+    .indicate = inspection_led,
+};
 
 bool app_init(void)
 {
@@ -90,7 +170,7 @@ bool app_init(void)
         return false;
     }
 
-    if (!backlight_set_percent(&backlight, 25U))
+    if (!backlight_set_percent(&backlight, 0U))
     {
         return false;
     }
@@ -161,106 +241,66 @@ bool app_init(void)
     button_init(&trigger_button, trigger.pressed, trigger.changed_at_ms, 30U);
     button_init(&mode_button, mode.pressed, mode.changed_at_ms, 30U);
 
-    manual_gate_angle = 0U;
-    console_init(&storage_state, console_flash_ready, console_set_gate);
-    return servo_ok && uart_ok && report_ok;
+    sensor_sampled = false;
+    sensor_ok = false;
+    sensor_raw = 0U;
+    mode_stop = mode.pressed;
+    mode_pressed_ms = mode.changed_at_ms;
+    const bool inspection_ok = inspection_init(&inspection, &inspection_config,
+                                               &inspection_services, &inspection_io);
+    if (inspection_ok) { console_init(&storage_state, &inspection, console_flash_ready, set_gate); }
+    return servo_ok && uart_ok && report_ok && inspection_ok;
 }
 
 void app_process(uint32_t now_ms)
 {
-    static uint32_t last_status_block_ms;
-    static uint8_t led_step;
-    static bool backlight_high;
-    static bool servo_high;
+    if (!sensor_sampled || (uint32_t)(now_ms - last_adc_ms) >= 2U)
+    {
+        uint16_t voltage_mv;
+        sensor_ok = photoresistor_read(&photoresistor, &sensor_raw, &voltage_mv) && sensor_raw <= 4095U;
+        sensor_sampled = true;
+        last_adc_ms = now_ms;
+    }
 
     platform_button_event_t trigger, mode;
     platform_buttons_take_events(&trigger, &mode);
-    if (trigger.changed)
+    if (trigger.changed) { button_on_edge(&trigger_button, trigger.pressed, trigger.changed_at_ms); }
+    if (mode.changed) { button_on_edge(&mode_button, mode.pressed, mode.changed_at_ms); }
+
+    const bool trigger_pressed = button_process(&trigger_button, now_ms);
+    const bool mode_was_pressed = mode_button.stable;
+    const bool mode_pressed = button_process(&mode_button, now_ms);
+    if (mode_pressed)
     {
-        button_on_edge(&trigger_button, trigger.pressed, trigger.changed_at_ms);
+        mode_pressed_ms = now_ms;
+        mode_stop = inspection_active(&inspection);
     }
-    if (mode.changed)
+    if (mode_button.stable && (uint32_t)(now_ms - mode_pressed_ms) >= 800U) { mode_stop = true; }
+
+    const bool mode_released = mode_was_pressed && !mode_button.stable;
+    const inspection_input_t input = {
+        .sensor_ok = sensor_ok,
+        .storage_ready = storage_state == STORAGE_OK && !platform_storage_read_only(),
+        .console_busy = console_busy(),
+        .trigger = trigger_pressed,
+        .acknowledge = trigger_pressed,
+        .toggle_mode = mode_released && !mode_stop,
+        .stop = mode_button.stable && mode_stop,
+        .sensor_raw = sensor_raw,
+    };
+    if (mode_released) { mode_stop = false; }
+
+    const inspection_error_t previous_error = inspection.error;
+    const bool previous_mode = inspection.automatic;
+    inspection_process(&inspection, &input, now_ms);
+    if (inspection.error != previous_error || inspection.automatic != previous_mode)
     {
-        button_on_edge(&mode_button, mode.pressed, mode.changed_at_ms);
-    }
-    if (button_process(&trigger_button, now_ms))
-    {
-        printf("\r\n[BUTTON] name=trigger event=pressed\r\n");
-        fflush(stdout);
-    }
-    if (button_process(&mode_button, now_ms))
-    {
-        printf("\r\n[BUTTON] name=mode event=pressed\r\n");
+        printf("[INSPECTION] state=%s mode=%s error=%s\r\n", inspection_state_name(inspection.state),
+               inspection.automatic ? "AUTO" : "MANUAL", inspection_error_name(inspection.error));
         fflush(stdout);
     }
 
+    storage_result_t previous_storage = storage_state;
     console_process();
-
-    if ((uint32_t)(now_ms - last_status_block_ms) >= 2000U)
-    {
-        last_status_block_ms = now_ms;
-
-        servo_high = storage_state == STORAGE_OK && !servo_high;
-        const uint16_t angle = manual_gate_angle != 0U ? manual_gate_angle : (servo_high ? 45U : 135U);
-        const bool servo_ok = storage_state == STORAGE_OK &&
-                              (manual_gate_angle != 0U || servo_set_angle(&servo, angle));
-
-        platform_leds_set(storage_state == STORAGE_OK && led_step == 0U,
-                          storage_state == STORAGE_OK && led_step == 1U,
-                          storage_state != STORAGE_OK || led_step == 2U);
-
-        backlight_high = !backlight_high;
-        const uint8_t percent = backlight_high ? 75U : 25U;
-
-        const bool backlight_ok =
-            backlight_set_percent(&backlight, percent);
-
-        uint16_t photo_raw = 0U;
-        uint16_t photo_mv = 0U;
-
-        const bool photo_ok =
-            photoresistor_read(&photoresistor, &photo_raw, &photo_mv);
-
-        uint16_t cam_id = 0U;
-        const bool camera_ok = ov5640_read_id(&camera, &cam_id) &&
-                               cam_id == OV5640_CHIP_ID;
-
-        uint32_t flash_id = 0U;
-        const bool flash_ok = w25q64_read_id(&flash, &flash_id) &&
-                              flash_id == W25Q64_EXPECTED_JEDEC_ID;
-
-        static const char *const led_names[] = {
-            "PASS", "BUSY", "ALARM", "ALL_OFF"
-        };
-
-        printf("\r\n=== SYSTEM STATUS | time_ms=%lu ===\r\n",
-               (unsigned long)now_ms);
-        printf(" Camera    | status=%-5s id=0x%04X check=chip_id\r\n",
-               camera_ok ? "OK" : "ERROR", (unsigned int)cam_id);
-        printf(" Flash     | status=%-5s id=0x%06lX check=chip_id\r\n",
-               flash_ok ? "OK" : "ERROR", (unsigned long)flash_id);
-        printf(" LittleFS  | status=%s\r\n", storage_result_text(storage_state));
-
-        if (photo_ok)
-        {
-            printf(" Photo ADC | status=OK    raw=%u voltage_mv=%u\r\n",
-                   (unsigned int)photo_raw, (unsigned int)photo_mv);
-        }
-        else
-        {
-            printf(" Photo ADC | status=ERROR raw=NA voltage_mv=NA\r\n");
-        }
-
-        printf(" Backlight | status=%-5s duty_percent=%u\r\n",
-               backlight_ok ? "OK" : "ERROR", (unsigned int)percent);
-        printf(" Servo     | status=%-5s target_deg=%u check=command_only\r\n",
-               servo_ok ? "OK" : "ERROR", (unsigned int)angle);
-        printf(" LED       | step=%u output=%s\r\n",
-               (unsigned int)led_step, led_names[led_step]);
-        printf("============================================================\r\n");
-
-        fflush(stdout);
-
-        led_step = (uint8_t)((led_step + 1U) % 4U);
-    }
+    if (inspection.state == INS_IDLE && previous_storage != storage_state) { inspection_led(INS_LED_IDLE); }
 }

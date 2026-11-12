@@ -3,6 +3,7 @@
 
 #include <inttypes.h>
 #include <stdio.h>
+#include <string.h>
 
 #define SORT_LOG_PATH "/logs/sort.csv"
 #define PENDING_DEFECT_PATH "/defects/.pending"
@@ -101,13 +102,26 @@ storage_result_t storage_append_sort(const storage_sort_record_t *record)
     default: return STORAGE_INVALID;
     }
 
-    char line[96];
+    char numeric_error[11];
+    const char *error = record->error_name;
+    if (error == NULL)
+    {
+        (void)snprintf(numeric_error, sizeof(numeric_error), "%" PRIu32, record->error_code);
+        error = numeric_error;
+    }
+    else
+    {
+        const size_t valid = strspn(error, "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_");
+        if (valid == 0U || valid > 31U || error[valid] != '\0') { return STORAGE_INVALID; }
+    }
+
+    char line[128];
     int length = snprintf(line, sizeof(line),
                           "%" PRIu32 ",%" PRIu32 ",%" PRIu32 ",%u,%s,%" PRId32
-                          ",%" PRIu32 ",%" PRIu32 "\n",
+                          ",%" PRIu32 ",%s\n",
                           record->sequence, record->trigger_ms, record->completed_ms,
                           (unsigned)record->marker_class_id, outcome, record->peak_score,
-                          record->score_scale, record->error_code);
+                          record->score_scale, error);
     if (length <= 0 || (size_t)length >= sizeof(line)) { return STORAGE_INVALID; }
     storage_result_t status = platform_storage_open(SORT_LOG_PATH, STORAGE_APPEND);
     if (status != STORAGE_OK) { return status; }

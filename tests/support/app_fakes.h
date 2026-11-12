@@ -15,7 +15,8 @@ enum app_failure {
 extern enum app_failure app_failure;
 extern char app_log[32768];
 extern unsigned app_adc_reads, app_flash_reads, app_camera_reads, app_led_calls;
-extern unsigned app_flash_mutations;
+extern unsigned app_flash_mutations, app_sort_writes;
+extern const char *app_sort_error;
 extern unsigned app_storage_init_calls, app_storage_provision_calls;
 extern storage_result_t app_provision_result, app_check_result;
 extern storage_result_t app_cat_read_result;

@@ -2,9 +2,12 @@
 #define APP_CONSOLE_H
 
 #include "storage.h"
+#include "inspection.h"
 
-void console_init(storage_result_t *storage_status, bool (*flash_ready)(void),
+void console_init(storage_result_t *storage_status, const inspection_t *inspection,
+                  bool (*flash_ready)(void),
                   bool (*set_gate)(uint16_t angle));
 void console_process(void);
+bool console_busy(void);
 
 #endif

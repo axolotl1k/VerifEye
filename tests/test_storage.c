@@ -331,6 +331,11 @@ static void test_inspection_records_and_frames(void)
     record.score_scale = 0U;
     record.error_code = 8U;
     CHECK(storage_append_sort(&record) == STORAGE_OK);
+    record.error_name = "ERR_CONVEYOR_JAM";
+    CHECK(storage_append_sort(&record) == STORAGE_OK);
+    record.error_name = "ERR,INVALID";
+    CHECK(storage_append_sort(&record) == STORAGE_INVALID);
+    record.error_name = NULL;
     record.marker_class_id = 16U;
     CHECK(storage_append_sort(&record) == STORAGE_INVALID);
     record.marker_class_id = 0U;
@@ -352,7 +357,8 @@ static void test_inspection_records_and_frames(void)
     stopped(); init(); CHECK(platform_storage_mount() == STORAGE_OK);
     uint8_t out[700];
     const char rows[] = "3,10,20,4,PASS,912,1000,0\n3,10,20,4,REJECT,912,1000,0\n"
-                        "3,10,20,255,ERROR,0,0,8\n";
+                        "3,10,20,255,ERROR,0,0,8\n"
+                        "3,10,20,255,ERROR,0,0,ERR_CONVEYOR_JAM\n";
     CHECK(read_file("/logs/sort.csv", out, sizeof(out)) == sizeof(rows) - 1U);
     CHECK(memcmp(out, rows, sizeof(rows) - 1U) == 0);
     const char metadata[] = "VERIFEYE_RGB565_LE,1,3,12,10,20,28,560\n";

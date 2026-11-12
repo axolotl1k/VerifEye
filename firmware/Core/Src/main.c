@@ -126,7 +126,6 @@ int main(void)
     while (1)
     {
         app_process(HAL_GetTick());
-        HAL_Delay(5);
     /* USER CODE END WHILE */
 
     /* USER CODE BEGIN 3 */

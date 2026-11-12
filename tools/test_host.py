@@ -31,8 +31,10 @@ def main():
             "tests/test_photoresistor.c", "tests/test_button.c", "tests/test_camera.c",
             "tests/test_flash.c", "tests/support/fake_flash.c"],
         "app": ["firmware/Devices/Src/button.c", "firmware/App/Src/app.c",
-                "firmware/App/Src/console.c",
+                "firmware/App/Src/console.c", "firmware/App/Src/inspection.c",
+                "firmware/App/Src/inspection_services.c",
                 "tests/test_app.c", "tests/support/app_fakes.c"],
+        "inspection": ["firmware/App/Src/inspection.c", "tests/test_inspection.c"],
         "button_exti": ["firmware/Devices/Src/button.c",
                         "firmware/Platform/Src/platform_buttons.c", "tests/test_button_exti.c"],
     }

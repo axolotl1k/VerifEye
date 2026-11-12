@@ -17,7 +17,7 @@ static void test_app_initializes_and_reports_verified_checks(void)
 {
     TEST_ASSERT_TRUE(app_init());
     TEST_ASSERT_EQUAL_UINT16(90U, app_angle);
-    TEST_ASSERT_EQUAL_UINT8(25U, app_percent);
+    TEST_ASSERT_EQUAL_UINT8(0U, app_percent);
     expect_log("STARTUP SELF-TEST");
     expect_log("id=0x5640");
     expect_log("id=0xEF4017 check=chip_id");
@@ -60,75 +60,65 @@ static void test_app_reports_device_errors_without_stopping_other_checks(void)
     }
 }
 
-static void test_app_interrupt_events_and_periodic_bringup(void)
+static void test_app_schedules_adc_and_uses_buttons_for_inspection(void)
 {
     TEST_ASSERT_TRUE(app_init());
     app_uart_output[0] = '\0';
     app_uart_write_calls = 0U;
     app_log_clear();
+
     app_process(0U);
-    app_button_edge(false, true, 1U);
-    app_button_edge(true, true, 1U);
-    app_process(10U);
+    TEST_ASSERT_EQUAL_UINT(1U, app_adc_reads);
+    app_process(1U);
+    TEST_ASSERT_EQUAL_UINT(1U, app_adc_reads);
+    app_process(2U);
+    TEST_ASSERT_EQUAL_UINT(2U, app_adc_reads);
+    app_process(2000U);
+    TEST_ASSERT_EQUAL_UINT16(90U, app_angle);
+    TEST_ASSERT_EQUAL_UINT8(0U, app_percent);
     TEST_ASSERT_EQUAL_STRING("", app_log);
-    app_process(31U);
-    expect_log("name=trigger event=pressed");
-    expect_log("name=mode event=pressed");
-    app_log_clear();
-    app_process(32U);
-    TEST_ASSERT_EQUAL_STRING("", app_log);
+
+    app_button_edge(false, true, 2001U);
+    app_process(2030U);
+    TEST_ASSERT_EQUAL_UINT(0U, app_sort_writes);
+    app_process(2031U);
+    expect_log("error=ERR_CAMERA_UNAVAILABLE");
+    app_process(2032U);
+    TEST_ASSERT_EQUAL_UINT(1U, app_sort_writes);
+    TEST_ASSERT_EQUAL_STRING("ERR_CAMERA_UNAVAILABLE", app_sort_error);
+    app_process(2040U);
+    TEST_ASSERT_EQUAL_UINT(1U, app_sort_writes);
+
+    app_button_edge(false, false, 2041U);
+    app_process(2071U);
+    app_button_edge(false, true, 2072U);
+    app_process(2102U);
+    expect_log("state=IDLE mode=MANUAL error=NONE");
+
+    app_button_edge(true, true, 2103U);
+    app_process(2133U);
+    app_button_edge(true, false, 2134U);
+    app_process(2164U);
+    expect_log("state=IDLE mode=AUTO error=NONE");
+
+    app_button_edge(true, true, 2165U);
+    app_process(2195U);
+    app_process(2995U);
+    expect_log("error=ERR_STOP");
+
+    app_uart_output[0] = '\0';
     strcpy(app_uart_line, "hello");
-    app_process(33U);
+    app_process(2996U);
     TEST_ASSERT_EQUAL_STRING("verifeye:/$ ", app_uart_output);
-    TEST_ASSERT_EQUAL_UINT(1U, app_uart_write_calls);
     for (unsigned n = 1U; n <= 2U; n++)
     {
-        app_uart_write_calls = 0;
+        app_uart_write_calls = 0U;
         app_uart_fail_at = n;
         strcpy(app_uart_line, "echo fail");
         app_log_clear();
-        app_process(33U + n);
+        app_process(2996U + n);
         expect_log("[USART2 TX] status=ERROR");
     }
-    app_uart_fail_at = 0;
-    app_log_clear();
-    app_process(1999U);
-    TEST_ASSERT_EQUAL_STRING("", app_log);
-    TEST_ASSERT_EQUAL_UINT(0U, app_adc_reads);
-    app_process(2000U);
-    expect_log("SYSTEM STATUS");
-    expect_log("Photo ADC | status=OK");
-    TEST_ASSERT_EQUAL_UINT16(45U, app_angle);
-    TEST_ASSERT_EQUAL_UINT8(75U, app_percent);
-    TEST_ASSERT_EQUAL_UINT(1U, app_adc_reads);
-    app_photo_ok = false;
-    app_failure = FAIL_CAMERA_READ;
-    app_log_clear();
-    app_process(4000U);
-    expect_log("Photo ADC | status=ERROR");
-    expect_log("Camera    | status=ERROR");
-    TEST_ASSERT_EQUAL_UINT16(135U, app_angle);
-    TEST_ASSERT_EQUAL_UINT8(25U, app_percent);
-    app_failure = FAIL_FLASH_ID_READ;
-    app_log_clear();
-    app_process(6000U);
-    expect_log("Flash     | status=ERROR");
-    app_failure = FAIL_CAMERA_ID;
-    app_log_clear();
-    app_process(8000U);
-    expect_log("Camera    | status=ERROR");
-    app_failure = FAIL_FLASH_ID_VALUE;
-    app_log_clear();
-    app_process(10000U);
-    expect_log("Flash     | status=ERROR");
-    app_failure = FAIL_BRIGHTNESS;
-    app_log_clear();
-    app_process(12000U);
-    expect_log("Backlight | status=ERROR");
-    app_failure = FAIL_ANGLE;
-    app_log_clear();
-    app_process(14000U);
-    expect_log("Servo     | status=ERROR");
 }
 
 static void test_app_keeps_uart_alive_on_mount_failure_and_reports_degraded(void)
@@ -255,9 +245,10 @@ static void test_app_routes_diagnostics_separately_during_cat(void)
     TEST_ASSERT_TRUE(app_init());
     submit_uart_command("cat /logs/check.txt");
     app_log_clear();
+    app_photo_ok = false;
     app_process(18000U);
     TEST_ASSERT_EQUAL_STRING("VerifEye LittleFS persistence check\r\n", app_uart_output);
-    expect_log("SYSTEM STATUS");
+    expect_log("state=FAULT mode=MANUAL error=ERR_SENSOR");
     app_process(18001U);
     TEST_ASSERT_EQUAL_UINT(1U, app_cat_close_calls);
 }
@@ -307,6 +298,7 @@ static void test_app_console_navigation_and_mutations(void)
     TEST_ASSERT_EQUAL_STRING("\r\nverifeye:/$ ", app_uart_output);
     submit_uart_command("status");
     TEST_ASSERT_NOT_NULL(strstr(app_uart_output, "littlefs=OK mounted=1"));
+    TEST_ASSERT_NOT_NULL(strstr(app_uart_output, "camera=UNAVAILABLE inference=UNAVAILABLE"));
     submit_uart_command("cd /logs/");
     TEST_ASSERT_EQUAL_STRING("verifeye:/logs$ ", app_uart_output);
     submit_uart_command("pwd");
@@ -396,7 +388,7 @@ int main(void)
     RUN_TEST(test_app_initializes_and_reports_verified_checks);
     RUN_TEST(test_app_rejects_failed_initialization);
     RUN_TEST(test_app_reports_device_errors_without_stopping_other_checks);
-    RUN_TEST(test_app_interrupt_events_and_periodic_bringup);
+    RUN_TEST(test_app_schedules_adc_and_uses_buttons_for_inspection);
     RUN_TEST(test_app_keeps_uart_alive_on_mount_failure_and_reports_degraded);
     RUN_TEST(test_app_rejects_failed_uart_startup_report);
     RUN_TEST(test_app_formats_only_after_exact_confirmation);
