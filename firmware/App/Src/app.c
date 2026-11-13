@@ -23,6 +23,7 @@
 #include <string.h>
 
 #define W25Q64_EXPECTED_JEDEC_ID (0xEF4017U)
+#define CALIBRATION_LIGHT_PERCENT 50U
 
 static servo_t servo;
 static photoresistor_t photoresistor;
@@ -37,10 +38,13 @@ static inspection_t inspection;
 static uint32_t last_adc_ms, mode_pressed_ms;
 static uint16_t sensor_raw;
 static bool sensor_sampled, sensor_ok, mode_stop;
+static bool calibration_light;
 
 static const inspection_config_t inspection_config = {
     .sensor_calibrated = false,
-    .blocked_when_low = true,
+    .blocked_when_low = false,
+    .block_threshold = 3000U,
+    .clear_threshold = 2200U,
     .allowed_markers = 0U,
     .pass_angle = 135U,
     .reject_angle = 45U,
@@ -72,6 +76,22 @@ static bool console_flash_ready(void)
 static bool set_gate(uint16_t angle)
 {
     return servo_set_angle(&servo, angle);
+}
+
+static bool set_calibration_light(uint8_t percent)
+{
+    if (!backlight_set_percent(&backlight, percent)) { return false; }
+    calibration_light = percent != 0U;
+    const bool threshold_profile_active = percent == CALIBRATION_LIGHT_PERCENT;
+    if (inspection.config.sensor_calibrated != threshold_profile_active)
+    {
+        inspection.config.sensor_calibrated = threshold_profile_active;
+        inspection.beam_known = false;
+        inspection.blocked = false;
+        inspection.armed = false;
+        sensor_sampled = false;
+    }
+    return true;
 }
 
 static bool inspection_light(uint16_t ambient, bool enabled)
@@ -241,6 +261,7 @@ bool app_init(void)
     button_init(&trigger_button, trigger.pressed, trigger.changed_at_ms, 30U);
     button_init(&mode_button, mode.pressed, mode.changed_at_ms, 30U);
 
+    calibration_light = false;
     sensor_sampled = false;
     sensor_ok = false;
     sensor_raw = 0U;
@@ -248,7 +269,10 @@ bool app_init(void)
     mode_pressed_ms = mode.changed_at_ms;
     const bool inspection_ok = inspection_init(&inspection, &inspection_config,
                                                &inspection_services, &inspection_io);
-    if (inspection_ok) { console_init(&storage_state, &inspection, console_flash_ready, set_gate); }
+    if (inspection_ok)
+    {
+        console_init(&storage_state, &inspection, console_flash_ready, set_gate, set_calibration_light);
+    }
     return servo_ok && uart_ok && report_ok && inspection_ok;
 }
 
@@ -278,13 +302,17 @@ void app_process(uint32_t now_ms)
     if (mode_button.stable && (uint32_t)(now_ms - mode_pressed_ms) >= 800U) { mode_stop = true; }
 
     const bool mode_released = mode_was_pressed && !mode_button.stable;
+    if (calibration_light && (trigger_pressed || mode_released || mode_stop || !sensor_ok))
+    {
+        (void)set_calibration_light(0U);
+    }
     const inspection_input_t input = {
         .sensor_ok = sensor_ok,
         .storage_ready = storage_state == STORAGE_OK && !platform_storage_read_only(),
         .console_busy = console_busy(),
-        .trigger = trigger_pressed,
+        .trigger = trigger_pressed && !calibration_light,
         .acknowledge = trigger_pressed,
-        .toggle_mode = mode_released && !mode_stop,
+        .toggle_mode = mode_released && !mode_stop && !calibration_light,
         .stop = mode_button.stable && mode_stop,
         .sensor_raw = sensor_raw,
     };

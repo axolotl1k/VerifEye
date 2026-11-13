@@ -382,6 +382,101 @@ static void test_app_console_prompt_after_enter_and_file_end(void)
     TEST_ASSERT_EQUAL_STRING("VerifEye LittleFS persistence check\r\nverifeye:/logs$ ", app_uart_output);
 }
 
+static void test_app_calibration_light_is_temporary(void)
+{
+    TEST_ASSERT_TRUE(app_init());
+    TEST_ASSERT_EQUAL_UINT8(0U, app_percent);
+    submit_uart_command("light on");
+    TEST_ASSERT_EQUAL_UINT8(25U, app_percent);
+    submit_uart_command("light 37");
+    TEST_ASSERT_EQUAL_UINT8(37U, app_percent);
+    submit_uart_command("light 100");
+    TEST_ASSERT_EQUAL_UINT8(100U, app_percent);
+    submit_uart_command("light 101");
+    TEST_ASSERT_NOT_NULL(strstr(app_uart_output, "Usage: light"));
+    TEST_ASSERT_EQUAL_UINT8(100U, app_percent);
+    submit_uart_command("light -1");
+    TEST_ASSERT_NOT_NULL(strstr(app_uart_output, "Usage: light"));
+    TEST_ASSERT_EQUAL_UINT8(100U, app_percent);
+    submit_uart_command("light 0");
+    TEST_ASSERT_EQUAL_UINT8(0U, app_percent);
+    submit_uart_command("light on");
+    submit_uart_command("light off");
+    TEST_ASSERT_EQUAL_UINT8(0U, app_percent);
+    submit_uart_command("light on extra");
+    TEST_ASSERT_NOT_NULL(strstr(app_uart_output, "Usage: light"));
+    TEST_ASSERT_EQUAL_UINT8(0U, app_percent);
+
+    app_failure = FAIL_BRIGHTNESS;
+    submit_uart_command("light on");
+    TEST_ASSERT_NOT_NULL(strstr(app_uart_output, "light: IO_ERROR"));
+    app_failure = FAIL_NONE;
+    submit_uart_command("light on");
+    app_button_edge(true, true, 16100U);
+    app_process(16130U);
+    TEST_ASSERT_EQUAL_UINT8(25U, app_percent);
+    app_button_edge(true, false, 16131U);
+    app_process(16161U);
+    TEST_ASSERT_EQUAL_UINT8(0U, app_percent);
+    submit_uart_command("light on");
+    TEST_ASSERT_NOT_NULL(strstr(app_uart_output, "requires IDLE in MANUAL mode"));
+
+    TEST_ASSERT_TRUE(app_init());
+    submit_uart_command("light on");
+    app_button_edge(false, true, 16200U);
+    app_process(16230U);
+    TEST_ASSERT_EQUAL_UINT8(0U, app_percent);
+    submit_uart_command("status");
+    TEST_ASSERT_NOT_NULL(strstr(app_uart_output, "error=ERR_CAMERA_UNAVAILABLE"));
+}
+
+static void test_app_beam_thresholds_apply_only_under_calibrated_light(void)
+{
+    TEST_ASSERT_TRUE(app_init());
+    app_adc_value = 1300U;
+    submit_uart_command("status");
+    TEST_ASSERT_NOT_NULL(strstr(app_uart_output, "beam=UNCALIBRATED"));
+
+    app_adc_value = 2500U;
+    submit_uart_command("light 50");
+    submit_uart_command("status");
+    TEST_ASSERT_NOT_NULL(strstr(app_uart_output, "beam=UNKNOWN"));
+    app_adc_value = 2200U;
+    app_process(16003U);
+    submit_uart_command("status");
+    TEST_ASSERT_NOT_NULL(strstr(app_uart_output, "beam=CLEAR"));
+    app_adc_value = 2999U;
+    app_process(16005U);
+    submit_uart_command("status");
+    TEST_ASSERT_NOT_NULL(strstr(app_uart_output, "beam=CLEAR"));
+
+    app_adc_value = 3000U;
+    app_process(16007U);
+    submit_uart_command("status");
+    TEST_ASSERT_NOT_NULL(strstr(app_uart_output, "beam=BLOCKED"));
+    app_adc_value = 2201U;
+    app_process(16009U);
+    submit_uart_command("status");
+    TEST_ASSERT_NOT_NULL(strstr(app_uart_output, "beam=BLOCKED"));
+    app_adc_value = 2200U;
+    app_process(16011U);
+    submit_uart_command("status");
+    TEST_ASSERT_NOT_NULL(strstr(app_uart_output, "beam=CLEAR"));
+
+    submit_uart_command("light 37");
+    submit_uart_command("status");
+    TEST_ASSERT_NOT_NULL(strstr(app_uart_output, "beam=UNCALIBRATED"));
+    submit_uart_command("light 50");
+    app_button_edge(true, true, 16101U);
+    app_process(16131U);
+    app_button_edge(true, false, 16132U);
+    app_process(16162U);
+    submit_uart_command("status");
+    TEST_ASSERT_NOT_NULL(strstr(app_uart_output, "mode=AUTO"));
+    TEST_ASSERT_NOT_NULL(strstr(app_uart_output, "beam=UNCALIBRATED"));
+    TEST_ASSERT_EQUAL_UINT8(0U, app_percent);
+}
+
 int main(void)
 {
     UNITY_BEGIN();
@@ -400,5 +495,7 @@ int main(void)
     RUN_TEST(test_app_console_navigation_and_mutations);
     RUN_TEST(test_app_console_controller_commands);
     RUN_TEST(test_app_console_prompt_after_enter_and_file_end);
+    RUN_TEST(test_app_calibration_light_is_temporary);
+    RUN_TEST(test_app_beam_thresholds_apply_only_under_calibrated_light);
     return UNITY_END();
 }

@@ -29,7 +29,7 @@ static bool app_cat_sent;
 bool app_uart_blank_line, app_cat_no_newline;
 static unsigned directory_kind, directory_index;
 storage_result_t app_storage_result;
-uint16_t app_angle;
+uint16_t app_angle, app_adc_value;
 uint8_t app_percent;
 bool app_trigger, app_mode, app_photo_ok, app_echo_ok;
 char app_uart_line[128], app_uart_output[1024];
@@ -43,6 +43,7 @@ void app_fakes_reset(void)
     app_failure = FAIL_NONE;
     app_log_clear();
     app_adc_reads = 0;
+    app_adc_value = 2620U;
     app_flash_reads = 0;
     app_flash_mutations = 0;
     app_sort_writes = 0;
@@ -285,7 +286,7 @@ bool photoresistor_read(photoresistor_t* d, uint16_t* raw, uint16_t* mv)
     (void)d;
     app_adc_reads++;
     if (!app_photo_ok)return false;
-    *raw = 2620;
+    *raw = app_adc_value;
     *mv = 2111;
     return true;
 }

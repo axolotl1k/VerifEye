@@ -23,7 +23,7 @@ extern storage_result_t app_cat_read_result;
 extern unsigned app_check_calls, app_cat_close_calls;
 extern char app_written_path[128], app_written_text[128];
 extern storage_result_t app_storage_result;
-extern uint16_t app_angle;
+extern uint16_t app_angle, app_adc_value;
 extern uint8_t app_percent;
 extern bool app_trigger, app_mode, app_photo_ok, app_echo_ok;
 extern char app_uart_line[128], app_uart_output[1024];

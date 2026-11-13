@@ -15,6 +15,7 @@ static storage_result_t *storage_status;
 static const inspection_t *inspection;
 static bool (*flash_ready)(void);
 static bool (*set_gate)(uint16_t);
+static bool (*set_calibration_light)(uint8_t);
 static char current_dir[STORAGE_PATH_CAPACITY];
 static stream_t stream;
 static bool listed_entry;
@@ -267,19 +268,55 @@ static void command_format(char *args, bool armed)
     result("LittleFS format", *storage_status);
 }
 
+static bool parse_number(const char *word, unsigned maximum, unsigned *out)
+{
+    if (*word == '\0') { return false; }
+
+    unsigned value = 0U;
+    for (; *word != '\0'; ++word)
+    {
+        if (*word < '0' || *word > '9') { return false; }
+        value = value * 10U + (unsigned)(*word - '0');
+        if (value > maximum) { return false; }
+    }
+    *out = value;
+    return true;
+}
+
 static void command_gate(char *args)
 {
     const char *word = take_word(&args);
-    unsigned angle = 0U;
-    for (const char *digit = word; *digit != '\0'; ++digit)
+    unsigned angle;
+    if (*args != '\0' || !parse_number(word, 135U, &angle) || angle < 45U)
     {
-        if (*digit < '0' || *digit > '9' || angle > 135U) { angle = 0U; break; }
-        angle = angle * 10U + (unsigned)(*digit - '0');
+        reply("Usage: gate <45..135>\r\n");
     }
-    if (*args != '\0' || angle < 45U || angle > 135U) { reply("Usage: gate <45..135>\r\n"); }
     else if (*storage_status != STORAGE_OK || inspection->state == INS_FAULT) { reply("gate: FAULT\r\n"); }
     else if (inspection->beam_known && inspection->blocked) { reply("gate: BUSY\r\n"); }
     else if (!set_gate((uint16_t)angle)) { reply("gate: IO_ERROR\r\n"); }
+}
+
+static void command_light(char *args)
+{
+    const char *mode = take_word(&args);
+    unsigned percent = 0U;
+    if (*args != '\0')
+    {
+        reply("Usage: light <0..100|on|off>\r\n");
+        return;
+    }
+    if (strcmp(mode, "on") == 0) { percent = 25U; }
+    else if (strcmp(mode, "off") != 0 && !parse_number(mode, 100U, &percent))
+    {
+        reply("Usage: light <0..100|on|off>\r\n");
+        return;
+    }
+    if (inspection->state != INS_IDLE || (percent != 0U && inspection->automatic))
+    {
+        reply("light: requires IDLE in MANUAL mode\r\n");
+        return;
+    }
+    if (!set_calibration_light((uint8_t)percent)) { reply("light: IO_ERROR\r\n"); }
 }
 
 static void command_status(const char *command, char *args)
@@ -294,7 +331,8 @@ static void command_status(const char *command, char *args)
                        (unsigned)platform_storage_read_only(), current_dir,
                        inspection_state_name(inspection->state), inspection->automatic ? "AUTO" : "MANUAL",
                        inspection_error_name(inspection->error), (unsigned)inspection->sensor_raw,
-                       !inspection->beam_known ? "UNCALIBRATED" : inspection->blocked ? "BLOCKED" : "CLEAR",
+                       !inspection->config.sensor_calibrated ? "UNCALIBRATED" :
+                       !inspection->beam_known ? "UNKNOWN" : inspection->blocked ? "BLOCKED" : "CLEAR",
                        inspection->services->camera_available ? "READY" : "UNAVAILABLE",
                        inspection->services->inference_available ? "READY" : "UNAVAILABLE");
     }
@@ -322,7 +360,7 @@ static bool inspection_uses_devices(const char *command)
 {
     static const char *const commands[] = {
         "ls", "cd", "cat", "mkdir", "write", "append", "mv", "rm", "rmdir",
-        "format", "gate", "snap", "storage"
+        "format", "gate", "snap", "storage", "light"
     };
     for (size_t i = 0U; i < sizeof(commands) / sizeof(commands[0]); ++i)
     {
@@ -349,7 +387,7 @@ static void dispatch(char *line)
         reply("help | status | pwd | cd [dir] | ls [dir] | cat <file> | mkdir <dir>\r\n"
               "write <file> <text> | append <file> <text> | mv <file> <new-path>\r\n"
               "rm confirm <file> | rmdir confirm <empty-directory> | format\r\n"
-              "storage test | gate <45..135> | snap | stats [reset] | echo [text]\r\n");
+              "storage test | gate <45..135> | snap | stats [reset] | echo [text] | light <0..100|on|off>\r\n");
     }
     else if (strcmp(command, "echo") == 0)
     {
@@ -374,6 +412,7 @@ static void dispatch(char *line)
     else if (strcmp(command, "rm") == 0 || strcmp(command, "rmdir") == 0) { command_remove(command, args); }
     else if (strcmp(command, "format") == 0) { command_format(args, armed); }
     else if (strcmp(command, "gate") == 0) { command_gate(args); }
+    else if (strcmp(command, "light") == 0) { command_light(args); }
     else if (strcmp(command, "snap") == 0 && *args == '\0') { reply("snap: UNAVAILABLE\r\n"); }
     else if (strcmp(command, "status") == 0 || strcmp(command, "stats") == 0) { command_status(command, args); }
     else if (strcmp(command, "storage") == 0 && strcmp(args, "test") == 0)
@@ -384,12 +423,13 @@ static void dispatch(char *line)
 
 void console_init(storage_result_t *status, const inspection_t *machine,
                   bool (*is_flash_ready)(void),
-                  bool (*set_gate_angle)(uint16_t))
+                  bool (*set_gate_angle)(uint16_t), bool (*set_light)(uint8_t))
 {
     storage_status = status;
     inspection = machine;
     flash_ready = is_flash_ready;
     set_gate = set_gate_angle;
+    set_calibration_light = set_light;
     strcpy(current_dir, "/");
     stream = STREAM_NONE;
     format_pending = false;
