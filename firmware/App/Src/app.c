@@ -1,4 +1,7 @@
 #include "app.h"
+#if INFERENCE_DIAGNOSTIC
+#include "inference_diagnostic.h"
+#endif
 #include "camera_service.h"
 
 #include "servo.h"
@@ -223,6 +226,9 @@ bool app_init(void)
     button_init(&trigger_button, trigger.pressed, trigger.changed_at_ms, 30U);
     button_init(&mode_button, mode.pressed, mode.changed_at_ms, 30U);
 
+#if INFERENCE_DIAGNOSTIC
+    inference_diagnostic_run();
+#endif
     if (servo_ok) camera_diagnostic_init();
     return servo_ok;
 }

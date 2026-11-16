@@ -1,0 +1,5 @@
+{
+  "tflm": {"repository": "https://github.com/tensorflow/tflite-micro", "revision": "2c13ceb07010b642785ffb20f02e82dabb2bb435"},
+  "flatbuffers": {"repository": "https://github.com/google/flatbuffers", "revision": "187240970746d00bbd26b0f5873ed54d2477f9f3"},
+  "cmsis_nn": {"repository": "https://github.com/ARM-software/CMSIS-NN", "revision": "ece8aa0df4bee4fc928c294e18059071649c88bb"}
+}

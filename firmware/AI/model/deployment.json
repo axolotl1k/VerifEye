@@ -1,0 +1,72 @@
+{
+  "model": "model_int8.tflite",
+  "labels": [
+    "green_circle",
+    "green_cross",
+    "green_square",
+    "green_triangle",
+    "lightblue_circle",
+    "lightblue_cross",
+    "lightblue_square",
+    "lightblue_triangle",
+    "pink_circle",
+    "pink_cross",
+    "pink_square",
+    "pink_triangle",
+    "yellow_circle",
+    "yellow_cross",
+    "yellow_square",
+    "yellow_triangle"
+  ],
+  "input": {
+    "shape": [
+      1,
+      144,
+      192,
+      3
+    ],
+    "dtype": "int8",
+    "scale": 0.003921568859368563,
+    "zero_point": -128
+  },
+  "output": {
+    "shape": [
+      1,
+      16
+    ],
+    "dtype": "int8",
+    "scale": 0.00392155721783638,
+    "zero_point": -128
+  },
+  "preprocessing": {
+    "mode": "full",
+    "crop": "none",
+    "source": "RGB565 little-endian 320x240 expanded by bit replication to RGB888",
+    "resize_width": 192,
+    "resize_height": 144,
+    "resize": "TensorFlow bilinear half-pixel coordinates, antialias=False",
+    "channels": "RGB",
+    "normalization": "pixel / 255 before quantization"
+  },
+  "output_semantics": "16 per-class peak detection scores; select argmax. Scores do not necessarily sum to one. No coordinates are exposed.",
+  "localization": "Learned internal 18x24 spatial map with 16 classes and background; class-channel max pooling is inside TFLite.",
+  "inference_dependencies": "No OpenCV, contour search, teacher annotations or external crop at inference.",
+  "limitations": [
+    "Validation shares physical labels, camera, sessions and three backgrounds with training.",
+    "Empty scenes and unknown label types have no independently validated reject behavior.",
+    "STM32 arena RAM, supported kernel versions and latency are not measured yet."
+  ],
+  "architecture": "factorized_object_color_shared_grayscale_shape",
+  "fixed_features": "RGB luminance + positive/negative local contrast kernels",
+  "training_description": "Four learned shape classes share all colors; separate learned color and objectness branches. Fixed edge extraction and all fusion are inside TFLite.",
+  "pc_runtime": "TFLite builtin kernels, default delegates disabled; XNNPACK was observed to disagree with Keras on shared_patterns_v1.",
+  "operations": [
+    "CONCATENATION",
+    "CONV_2D",
+    "MAX_POOL_2D",
+    "MUL",
+    "RESHAPE",
+    "SOFTMAX",
+    "STRIDED_SLICE"
+  ]
+}

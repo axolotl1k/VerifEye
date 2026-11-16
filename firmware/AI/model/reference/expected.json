@@ -1,0 +1,34 @@
+{
+  "source": "dataset/raw/green_circle/green_circle_005.png",
+  "actual": "green_circle",
+  "predicted": "green_circle",
+  "input_shape": [
+    1,
+    144,
+    192,
+    3
+  ],
+  "output_shape": [
+    1,
+    16
+  ],
+  "output_values": [
+    104,
+    -125,
+    -123,
+    -127,
+    -127,
+    -128,
+    -128,
+    -128,
+    -128,
+    -126,
+    -123,
+    -128,
+    -100,
+    -127,
+    -126,
+    -128
+  ],
+  "runtime": "builtin, no default delegates"
+}

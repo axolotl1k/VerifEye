@@ -1,0 +1,194 @@
+{
+  "model_sha256": "821ab76e76154045af5b7787bd3f5714b499575c1de7c32b3d508f3e7688d06f",
+  "model_bytes": 62216,
+  "source": "D:/STM32/VerifEye-ML/export_shared",
+  "selected_run": "shared_patterns_v1",
+  "input_shape": [
+    1,
+    144,
+    192,
+    3
+  ],
+  "output_shape": [
+    1,
+    16
+  ],
+  "input_dtype": "int8",
+  "output_dtype": "int8",
+  "reference_class_id": 0,
+  "reference_class_name": "green_circle",
+  "artifacts": {
+    "model_int8.tflite": {
+      "bytes": 62216,
+      "sha256": "821ab76e76154045af5b7787bd3f5714b499575c1de7c32b3d508f3e7688d06f"
+    },
+    "deployment.json": {
+      "bytes": 2398,
+      "sha256": "850a7b143566d45928050fc6354e58338000a44ab1c54e220ac05994f90937b2"
+    },
+    "labels.json": {
+      "bytes": 329,
+      "sha256": "2ade9dfc372e4b952c214fc4d7f161a1ff15e9f2141d47df55ef0e6b0947f74d"
+    },
+    "origin.json": {
+      "bytes": 649,
+      "sha256": "d1b13fb4a8e83a19d392404cff55a1e399a586e6053c990f045155e428a230e0"
+    },
+    "reference/input_int8.bin": {
+      "bytes": 82944,
+      "sha256": "d8123ee0e19f5a11ff0f63f5dc3a9a5d9a27dabf798457d1d8a6ac60e1415b0a"
+    },
+    "reference/output_int8.bin": {
+      "bytes": 16,
+      "sha256": "05ef706bc197b01f8aa3d249a20fa445a4970ec456180dc024bf5790af18fa7a"
+    },
+    "reference/expected.json": {
+      "bytes": 481,
+      "sha256": "56bee0b818f5e975d645292cd8091589fc1f97ed9a019bd59caaf9c0179e8e07"
+    },
+    "reference/lightblue_cross/expected.json": {
+      "bytes": 491,
+      "sha256": "a11b5f6858fb4bca3a167a6eee81434c143542174a12560fe91e7f64e3ac01ba"
+    },
+    "reference/lightblue_cross/input_int8.bin": {
+      "bytes": 82944,
+      "sha256": "7a66fed48a683174f275dee1b3200cd29f2ce3e0372a12023c3c98df5722ff33"
+    },
+    "reference/lightblue_cross/output_int8.bin": {
+      "bytes": 16,
+      "sha256": "660a4088e5005f0d387b23237ad129d7ca79a2b67e298de3a9eecf513e2fff34"
+    },
+    "reference/pink_square/expected.json": {
+      "bytes": 476,
+      "sha256": "e4a913922f36185c9db316f728ea45115334eeb32b4f8cb458df7e8872bf9066"
+    },
+    "reference/pink_square/input_int8.bin": {
+      "bytes": 82944,
+      "sha256": "2effd308913908b9ce9f0749ac8f5dc4f5dee27c5bbb0840cdb69726936cef7e"
+    },
+    "reference/pink_square/output_int8.bin": {
+      "bytes": 16,
+      "sha256": "e6bc8e92fef4df506276681c8e2d5467260f545fafa839a7cbde4f4e8917da61"
+    },
+    "reference/yellow_triangle/expected.json": {
+      "bytes": 491,
+      "sha256": "cfedd68413276aec8d5bc1fa374232257819de53af342ccaeb2e22b1b2d54a02"
+    },
+    "reference/yellow_triangle/input_int8.bin": {
+      "bytes": 82944,
+      "sha256": "b6c793b4b4f3ec2aadceadb054c8b9dde1b28f186b28f52ea7dff019b1e007f8"
+    },
+    "reference/yellow_triangle/output_int8.bin": {
+      "bytes": 16,
+      "sha256": "51e41bbd1d13c9f37adc17356fa11d5a13aa01f72c88c98c1d55227cee56e902"
+    }
+  },
+  "host_reference_runtime": "TFLite builtins, default delegates disabled; automatic XNNPACK gave divergent outputs for this model.",
+  "hardware_status": "Not integrated or executed on STM32 yet.",
+  "reference_suite": [
+    {
+      "class_name": "green_circle",
+      "class_id": 0,
+      "source_file": "dataset/raw/green_circle/green_circle_005.png",
+      "source_split": "original validation",
+      "input": "reference/input_int8.bin",
+      "output": "reference/output_int8.bin",
+      "output_values": [
+        104,
+        -125,
+        -123,
+        -127,
+        -127,
+        -128,
+        -128,
+        -128,
+        -128,
+        -126,
+        -123,
+        -128,
+        -100,
+        -127,
+        -126,
+        -128
+      ]
+    },
+    {
+      "class_name": "lightblue_cross",
+      "class_id": 5,
+      "source_file": "dataset/raw/lightblue_cross/lightblue_cross_001.png",
+      "source_split": "original validation",
+      "input": "reference/lightblue_cross/input_int8.bin",
+      "output": "reference/lightblue_cross/output_int8.bin",
+      "output_values": [
+        -124,
+        -43,
+        -102,
+        -126,
+        -126,
+        78,
+        -111,
+        -117,
+        -128,
+        -127,
+        -125,
+        -128,
+        -127,
+        -124,
+        -121,
+        -127
+      ]
+    },
+    {
+      "class_name": "pink_square",
+      "class_id": 10,
+      "source_file": "dataset/raw/pink_square/pink_square_005.png",
+      "source_split": "original validation",
+      "input": "reference/pink_square/input_int8.bin",
+      "output": "reference/pink_square/output_int8.bin",
+      "output_values": [
+        -128,
+        -127,
+        -128,
+        -127,
+        -128,
+        -127,
+        -128,
+        -127,
+        -125,
+        -120,
+        124,
+        -65,
+        -128,
+        -128,
+        -128,
+        -127
+      ]
+    },
+    {
+      "class_name": "yellow_triangle",
+      "class_id": 15,
+      "source_file": "dataset/raw/yellow_triangle/yellow_triangle_003.png",
+      "source_split": "original validation",
+      "input": "reference/yellow_triangle/input_int8.bin",
+      "output": "reference/yellow_triangle/output_int8.bin",
+      "output_values": [
+        -126,
+        -127,
+        -127,
+        -94,
+        -127,
+        -127,
+        -128,
+        -120,
+        -127,
+        -125,
+        -126,
+        -119,
+        -123,
+        -127,
+        -119,
+        89
+      ]
+    }
+  ]
+}

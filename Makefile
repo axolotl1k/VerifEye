@@ -2,6 +2,19 @@ IMAGE ?= stm32-build
 BIN   ?= firmware/build/firmware.bin
 BAUD  ?= 115200
 CAMERA_DIAGNOSTIC_COLOR_BARS ?= 0
+CPU_DCACHE ?= 0
+ifneq ($(CPU_DCACHE),0)
+ifneq ($(CPU_DCACHE),1)
+$(error CPU_DCACHE must be 0 or 1)
+endif
+endif
+CPU_ICACHE ?= 0
+ifneq ($(CPU_ICACHE),0)
+ifneq ($(CPU_ICACHE),1)
+$(error CPU_ICACHE must be 0 or 1)
+endif
+endif
+INFERENCE_DIAGNOSTIC ?= 0
 
 ifeq ($(OS),Windows_NT)
     USER_FLAG :=
@@ -22,7 +35,7 @@ all: build
 build:
 	docker run --rm -v $(CURDIR):/workspace -w /workspace \
 	   $(USER_FLAG) $(IMAGE) \
-	   make -C firmware all CAMERA_DIAGNOSTIC_COLOR_BARS=$(CAMERA_DIAGNOSTIC_COLOR_BARS)
+	   make -C firmware all CPU_DCACHE=$(CPU_DCACHE) CPU_ICACHE=$(CPU_ICACHE) INFERENCE_DIAGNOSTIC=$(INFERENCE_DIAGNOSTIC) CAMERA_DIAGNOSTIC_COLOR_BARS=$(CAMERA_DIAGNOSTIC_COLOR_BARS)
 
 flash:
 	$(ST_FLASH) --reset write $(BIN) 0x08000000

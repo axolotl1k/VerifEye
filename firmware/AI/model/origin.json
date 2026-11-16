@@ -1,0 +1,12 @@
+{
+  "run": "shared_patterns_v1",
+  "model_sha256": "821ab76e76154045af5b7787bd3f5714b499575c1de7c32b3d508f3e7688d06f",
+  "baseline_commit": "b835828",
+  "baseline_tag": "baseline-label-v1",
+  "old_validation_accuracy": 1.0,
+  "control_accuracy": 0.96875,
+  "control_shape_accuracy": 1.0,
+  "control_color_accuracy": 0.96875,
+  "control_description": "32 later captures of the same physical labels; excluded from fitting, calibration and current checkpoint selection. Previously inspected during diagnosis; not a blind benchmark.",
+  "on_board_status": "STM32 kernel compatibility, tensor arena RAM and latency have not been measured."
+}

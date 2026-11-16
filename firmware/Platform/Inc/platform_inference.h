@@ -1,0 +1,39 @@
+#ifndef PLATFORM_INFERENCE_H
+#define PLATFORM_INFERENCE_H
+
+#include <stdint.h>
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+enum { INFERENCE_CLASSES = 16, INFERENCE_CASES = 4 };
+typedef enum {
+    INFERENCE_PENDING, INFERENCE_OK, INFERENCE_MODEL_ERROR, INFERENCE_OPERATOR_ERROR,
+    INFERENCE_INIT_ERROR, INFERENCE_ARENA_ERROR, INFERENCE_TENSOR_ERROR,
+    INFERENCE_INVOKE_ERROR, INFERENCE_CASE_ERROR
+} inference_status_t;
+
+typedef struct {
+    inference_status_t init, allocation;
+    uint32_t arena_used, init_cycles, clock_hz;
+    uint8_t icache, dcache, cycle_counter_enabled;
+} inference_setup_t;
+
+typedef struct {
+    inference_status_t invoke;
+    int8_t scores[INFERENCE_CLASSES];
+    uint8_t expected_id, predicted_id, max_abs_difference;
+    const char *predicted_name;
+    uint32_t invoke_cycles;
+} inference_case_t;
+
+void platform_inference_publish(void *aligned_report, uint32_t bytes);
+
+void platform_inference_init(inference_setup_t *setup);
+void platform_inference_reference(unsigned index, inference_case_t *result);
+
+#ifdef __cplusplus
+}
+#endif
+#endif
