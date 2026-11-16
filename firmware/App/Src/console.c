@@ -35,8 +35,9 @@ static void reply(const char *message)
 
 static void show_prompt(void)
 {
-    char line[STORAGE_PATH_CAPACITY + sizeof("verifeye:$ ")];
-    (void)snprintf(line, sizeof(line), "verifeye:%s$ ", current_dir);
+    const char *name = inspection->services->simulation ? "verifeye-sim" : "verifeye";
+    char line[STORAGE_PATH_CAPACITY + sizeof("verifeye-sim:$ ")];
+    (void)snprintf(line, sizeof(line), "%s:%s$ ", name, current_dir);
     reply(line);
 }
 
@@ -168,7 +169,8 @@ static void stream_directory(void)
 
 static bool internal_path(const char *path)
 {
-    return strcmp(path, "/defects/.pending") == 0;
+    return strcmp(path, "/defects/.pending") == 0 ||
+           strcmp(path, "/defects/.sim-pending") == 0;
 }
 
 static void command_path(const char *command, char *args)
@@ -311,7 +313,7 @@ static void command_light(char *args)
         reply("Usage: light <0..100|on|off>\r\n");
         return;
     }
-    if (inspection->state != INS_IDLE || (percent != 0U && inspection->automatic))
+    if (inspection->state != INS_IDLE || inspection->automatic)
     {
         reply("light: requires IDLE in MANUAL mode\r\n");
         return;
@@ -333,8 +335,10 @@ static void command_status(const char *command, char *args)
                        inspection_error_name(inspection->error), (unsigned)inspection->sensor_raw,
                        !inspection->config.sensor_calibrated ? "UNCALIBRATED" :
                        !inspection->beam_known ? "UNKNOWN" : inspection->blocked ? "BLOCKED" : "CLEAR",
-                       inspection->services->camera_available ? "READY" : "UNAVAILABLE",
-                       inspection->services->inference_available ? "READY" : "UNAVAILABLE");
+                       inspection->services->simulation ? "SIMULATED" :
+                           inspection->services->camera_available ? "READY" : "UNAVAILABLE",
+                       inspection->services->simulation ? "SIMULATED" :
+                           inspection->services->inference_available ? "READY" : "UNAVAILABLE");
     }
     else if (strcmp(command, "stats") == 0 && *args == '\0')
     {
@@ -355,6 +359,26 @@ static void command_status(const char *command, char *args)
     }
     reply(line);
 }
+
+#ifdef INSPECTION_SIMULATION
+static void command_simulate(const char *args)
+{
+    const bool pass = strcmp(args, "pass") == 0;
+    if (!pass && strcmp(args, "reject") != 0)
+    {
+        reply("Usage: simulate <pass|reject>\r\n");
+    }
+    else if (inspection->state != INS_IDLE || !inspection_quiescent(inspection))
+    {
+        reply("simulate: requires IDLE\r\n");
+    }
+    else
+    {
+        inspection_simulate_pass(pass);
+        reply(pass ? "simulated result=PASS\r\n" : "simulated result=REJECT\r\n");
+    }
+}
+#endif
 
 static bool inspection_uses_devices(const char *command)
 {
@@ -388,7 +412,13 @@ static void dispatch(char *line)
               "write <file> <text> | append <file> <text> | mv <file> <new-path>\r\n"
               "rm confirm <file> | rmdir confirm <empty-directory> | format\r\n"
               "storage test | gate <45..135> | snap | stats [reset] | echo [text] | light <0..100|on|off>\r\n");
+#ifdef INSPECTION_SIMULATION
+        reply("simulate <pass|reject>\r\n");
+#endif
     }
+#ifdef INSPECTION_SIMULATION
+    else if (strcmp(command, "simulate") == 0) { command_simulate(args); }
+#endif
     else if (strcmp(command, "echo") == 0)
     {
         reply(args);

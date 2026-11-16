@@ -5,8 +5,13 @@
 #include <stdio.h>
 #include <string.h>
 
+#ifdef INSPECTION_SIMULATION
+#define SORT_LOG_PATH "/logs/sim-sort.csv"
+#define DEFECT_FILE_PREFIX "/defects/sim-"
+#else
 #define SORT_LOG_PATH "/logs/sort.csv"
-#define PENDING_DEFECT_PATH "/defects/.pending"
+#define DEFECT_FILE_PREFIX "/defects/"
+#endif
 #define DEFECT_MAX_BYTES (320U * 240U * 2U)
 
 static storage_result_t finish_write(storage_result_t status)
@@ -139,7 +144,7 @@ storage_result_t storage_save_defect(const storage_rgb565_frame_t *frame)
 
     char destination[STORAGE_PATH_CAPACITY];
     int length = snprintf(destination, sizeof(destination),
-                          "/defects/%08" PRIx32 "-%08" PRIx32 ".rgb565",
+                          DEFECT_FILE_PREFIX "%08" PRIx32 "-%08" PRIx32 ".rgb565",
                           frame->sequence, frame->captured_ms);
     if (length <= 0 || (size_t)length >= sizeof(destination)) { return STORAGE_INVALID; }
 
@@ -150,9 +155,9 @@ storage_result_t storage_save_defect(const storage_rgb565_frame_t *frame)
                       (unsigned)frame->height, (unsigned)frame->stride, (uint32_t)frame->bytes);
     if (length <= 0 || (size_t)length >= sizeof(header)) { return STORAGE_INVALID; }
 
-    storage_result_t status = platform_storage_remove_file(PENDING_DEFECT_PATH);
+    storage_result_t status = platform_storage_remove_file(STORAGE_PENDING_DEFECT_PATH);
     if (status != STORAGE_OK && status != STORAGE_NOT_FOUND) { return status; }
-    status = platform_storage_open(PENDING_DEFECT_PATH, STORAGE_CREATE_NEW);
+    status = platform_storage_open(STORAGE_PENDING_DEFECT_PATH, STORAGE_CREATE_NEW);
     if (status != STORAGE_OK) { return status; }
 
     status = platform_storage_write(header, (size_t)length);
@@ -164,10 +169,10 @@ storage_result_t storage_save_defect(const storage_rgb565_frame_t *frame)
     }
     status = finish_write(status);
     if (status == STORAGE_OK) {
-        status = platform_storage_publish_file(PENDING_DEFECT_PATH, destination);
+        status = platform_storage_publish_file(STORAGE_PENDING_DEFECT_PATH, destination);
     }
     if (status != STORAGE_OK) {
-        (void)platform_storage_remove_file(PENDING_DEFECT_PATH);
+        (void)platform_storage_remove_file(STORAGE_PENDING_DEFECT_PATH);
     }
     return status;
 }

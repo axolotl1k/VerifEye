@@ -104,4 +104,8 @@ const char *inspection_error_name(inspection_error_t);
 
 extern const inspection_services_t inspection_services;
 
+#ifdef INSPECTION_SIMULATION
+void inspection_simulate_pass(bool pass);
+#endif
+
 #endif

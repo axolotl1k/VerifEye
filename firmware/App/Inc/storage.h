@@ -19,6 +19,12 @@ typedef enum {
 
 #define STORAGE_MARKER_UNKNOWN UINT8_MAX
 
+#ifdef INSPECTION_SIMULATION
+#define STORAGE_PENDING_DEFECT_PATH "/defects/.sim-pending"
+#else
+#define STORAGE_PENDING_DEFECT_PATH "/defects/.pending"
+#endif
+
 typedef struct {
     uint32_t sequence;
     uint32_t trigger_ms;

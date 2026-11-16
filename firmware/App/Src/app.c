@@ -23,7 +23,8 @@
 #include <string.h>
 
 #define W25Q64_EXPECTED_JEDEC_ID (0xEF4017U)
-#define CALIBRATION_LIGHT_PERCENT 50U
+#define BEAM_LIGHT_PERCENT 50U
+#define BEAM_LIGHT_SETTLE_MS 100U
 
 static servo_t servo;
 static photoresistor_t photoresistor;
@@ -35,17 +36,21 @@ static button_t trigger_button;
 static button_t mode_button;
 static storage_result_t storage_state;
 static inspection_t inspection;
-static uint32_t last_adc_ms, mode_pressed_ms;
+static uint32_t last_adc_ms, mode_pressed_ms, beam_light_started_ms;
 static uint16_t sensor_raw;
 static bool sensor_sampled, sensor_ok, mode_stop;
-static bool calibration_light;
+static bool calibration_light, beam_light_settling;
 
 static const inspection_config_t inspection_config = {
     .sensor_calibrated = false,
     .blocked_when_low = false,
     .block_threshold = 3000U,
     .clear_threshold = 2200U,
+#ifdef INSPECTION_SIMULATION
+    .allowed_markers = 1U,
+#else
     .allowed_markers = 0U,
+#endif
     .pass_angle = 135U,
     .reject_angle = 45U,
     .neutral_angle = 90U,
@@ -78,24 +83,45 @@ static bool set_gate(uint16_t angle)
     return servo_set_angle(&servo, angle);
 }
 
+static void select_beam_thresholds(bool calibrated)
+{
+    inspection.config.sensor_calibrated = calibrated;
+    inspection.beam_known = false;
+    inspection.blocked = false;
+    inspection.armed = false;
+    sensor_sampled = false;
+}
+
 static bool set_calibration_light(uint8_t percent)
 {
     if (!backlight_set_percent(&backlight, percent)) { return false; }
     calibration_light = percent != 0U;
-    const bool threshold_profile_active = percent == CALIBRATION_LIGHT_PERCENT;
-    if (inspection.config.sensor_calibrated != threshold_profile_active)
+    const bool calibrated = percent == BEAM_LIGHT_PERCENT;
+    if (inspection.config.sensor_calibrated != calibrated) { select_beam_thresholds(calibrated); }
+    return true;
+}
+
+static bool prepare_mode_switch(uint32_t now_ms)
+{
+    const bool automatic = !inspection.automatic;
+    if (!backlight_set_percent(&backlight, automatic ? BEAM_LIGHT_PERCENT : 0U))
     {
-        inspection.config.sensor_calibrated = threshold_profile_active;
-        inspection.beam_known = false;
-        inspection.blocked = false;
-        inspection.armed = false;
-        sensor_sampled = false;
+        printf("[INSPECTION] error=ERR_LIGHT check=mode_switch\r\n");
+        fflush(stdout);
+        return false;
     }
+
+    calibration_light = false;
+    select_beam_thresholds(false);
+    beam_light_settling = automatic;
+    beam_light_started_ms = now_ms;
     return true;
 }
 
 static bool inspection_light(uint16_t ambient, bool enabled)
 {
+    if (inspection.automatic) { return backlight_set_percent(&backlight, BEAM_LIGHT_PERCENT); }
+
     uint8_t percent = 0U;
     if (enabled)
     {
@@ -262,6 +288,7 @@ bool app_init(void)
     button_init(&mode_button, mode.pressed, mode.changed_at_ms, 30U);
 
     calibration_light = false;
+    beam_light_settling = false;
     sensor_sampled = false;
     sensor_ok = false;
     sensor_raw = 0U;
@@ -278,6 +305,11 @@ bool app_init(void)
 
 void app_process(uint32_t now_ms)
 {
+    if (beam_light_settling && (uint32_t)(now_ms - beam_light_started_ms) >= BEAM_LIGHT_SETTLE_MS)
+    {
+        beam_light_settling = false;
+        select_beam_thresholds(true);
+    }
     if (!sensor_sampled || (uint32_t)(now_ms - last_adc_ms) >= 2U)
     {
         uint16_t voltage_mv;
@@ -302,7 +334,9 @@ void app_process(uint32_t now_ms)
     if (mode_button.stable && (uint32_t)(now_ms - mode_pressed_ms) >= 800U) { mode_stop = true; }
 
     const bool mode_released = mode_was_pressed && !mode_button.stable;
-    if (calibration_light && (trigger_pressed || mode_released || mode_stop || !sensor_ok))
+    const bool mode_requested = mode_released && !mode_stop && inspection.state == INS_IDLE;
+    const bool toggle_mode = mode_requested && sensor_ok && prepare_mode_switch(now_ms);
+    if (calibration_light && (trigger_pressed || mode_stop || !sensor_ok))
     {
         (void)set_calibration_light(0U);
     }
@@ -312,7 +346,7 @@ void app_process(uint32_t now_ms)
         .console_busy = console_busy(),
         .trigger = trigger_pressed && !calibration_light,
         .acknowledge = trigger_pressed,
-        .toggle_mode = mode_released && !mode_stop && !calibration_light,
+        .toggle_mode = toggle_mode,
         .stop = mode_button.stable && mode_stop,
         .sensor_raw = sensor_raw,
     };
