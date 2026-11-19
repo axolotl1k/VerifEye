@@ -5,7 +5,7 @@ import struct
 import sys
 from pathlib import Path
 
-MODEL_SHA = "821ab76e76154045af5b7787bd3f5714b499575c1de7c32b3d508f3e7688d06f"
+MODEL_SHA = "9a5f91218e8999ca1bd343fec575de97feb11ba2eceb3df35ecb9994668281fb"
 
 
 def generate(root):
@@ -32,10 +32,11 @@ def generate(root):
         lines.append(f'__asm__({json.dumps(assembly)});')
         return data
 
-    embed("ai_model", deployment["model"], 62216, signed=False)
+    embed("ai_model", deployment["model"], 60296, signed=False)
+    lines.append("#if INFERENCE_DIAGNOSTIC")
     rows = []
     for i, case in enumerate(cases):
-        embed(f"ai_input_{i}", case["input"], 82944)
+        embed(f"ai_input_{i}", case["input"], 48384)
         expected = struct.unpack("16b", embed(f"ai_expected_{i}", case["output"], 16))
         class_id = case["class_id"]
         if (list(expected) != case["output_values"] or expected.index(max(expected)) != class_id
@@ -43,6 +44,7 @@ def generate(root):
             raise ValueError(f"invalid reference metadata: {case['class_name']}")
         rows.append(f"    {{ai_input_{i}, ai_expected_{i}, {class_id}}}")
     lines.append("const ai_reference_t ai_references[] = {\n" + ",\n".join(rows) + "\n};")
+    lines.append("#endif")
     lines.append("const char *const ai_labels[] = {" + ", ".join(map(json.dumps, labels)) + "};")
     return "\n".join(lines) + "\n"
 

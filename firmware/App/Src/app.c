@@ -2,6 +2,9 @@
 #if INFERENCE_DIAGNOSTIC
 #include "inference_diagnostic.h"
 #endif
+#if INFERENCE_LIVE
+#include "platform_inference.h"
+#endif
 #include "camera_service.h"
 
 #include "servo.h"
@@ -39,6 +42,10 @@ static backlight_t backlight;
 static w25q64_t flash;
 static ov5640_t camera; /* Read-only ID checks; configuration belongs to camera_service. */
 static uint32_t camera_reported_sequence;
+#if INFERENCE_LIVE
+static bool camera_boot_capture_pending;
+static uint32_t camera_boot_started_ms;
+#endif
 
 static button_t trigger_button;
 static button_t mode_button;
@@ -102,13 +109,50 @@ static void camera_diagnostic_init(void)
            (unsigned long)g_camera_debug.failed_register,
            (unsigned long)g_camera_debug.expected_register_value,
            (unsigned long)g_camera_debug.observed_register_value);
+#if INFERENCE_LIVE
+    camera_boot_capture_pending = camera_status == VE_OK;
+    camera_boot_started_ms = platform_camera_now_ms();
+#else
     if (camera_status == VE_OK)
-        g_camera_debug.command = CAMERA_DEBUG_CAPTURE; /* One diagnostic boot frame. */
+        g_camera_debug.command = CAMERA_DEBUG_CAPTURE;
+#endif
     fflush(stdout);
 }
 
-static void camera_diagnostic_poll(void)
+#if INFERENCE_LIVE
+static void camera_run_inference(void)
 {
+    ve_frame_t frame;
+    inference_result_t result;
+    const ve_result_t ready = camera_frame_get(&frame);
+    const ve_result_t status = ready == VE_OK ? platform_inference_run(&frame, &result) : ready;
+    if (status != VE_OK) {
+        printf("AI LIVE seq=%lu error=%u\r\n", (unsigned long)g_camera_debug.sequence, (unsigned)status);
+        return;
+    }
+
+    printf("AI LIVE seq=%lu class=%u name=%s preprocess_us=%lu invoke_us=%lu total_us=%lu scores=",
+           (unsigned long)result.frame_sequence, (unsigned)result.class_id, result.class_name,
+           (unsigned long)result.preprocess_us, (unsigned long)result.invoke_us,
+           (unsigned long)result.total_us);
+    for (unsigned i = 0; i < INFERENCE_CLASSES; ++i)
+        printf("%s%d", i == 0 ? "" : ",", (int)result.scores[i]);
+    printf("\r\n");
+}
+#endif
+
+static void camera_diagnostic_poll(uint32_t now_ms)
+{
+#if INFERENCE_LIVE
+    /* Give the sensor's automatic exposure and white balance time to settle. */
+    if (camera_boot_capture_pending && (uint32_t)(now_ms - camera_boot_started_ms) >= 500U) {
+        camera_boot_capture_pending = false;
+        if (g_camera_debug.state == CAMERA_IDLE && g_camera_debug.command == 0U)
+            g_camera_debug.command = CAMERA_DEBUG_CAPTURE;
+    }
+#else
+    (void)now_ms;
+#endif
     uint32_t camera_command = g_camera_debug.command;
     camera_service_process();
     camera_diagnostic_process();
@@ -125,6 +169,10 @@ static void camera_diagnostic_poll(void)
         g_camera_debug.sequence != camera_reported_sequence)
     {
         camera_reported_sequence = g_camera_debug.sequence;
+#if INFERENCE_LIVE
+        if (g_camera_debug.state == CAMERA_FRAME_READY && g_camera_debug.color_bars == 0U)
+            camera_run_inference();
+#endif
         printf("CAMERA DONE state=%lu result=%lu seq=%lu addr=0x%08lX bytes=%lu capture_us=%lu guards=%lu/%lu events=%lu remaining=%lu dcmi=%lu dma=%lu\r\n",
                (unsigned long)g_camera_debug.state,
                (unsigned long)g_camera_debug.result,
@@ -229,13 +277,22 @@ bool app_init(void)
 #if INFERENCE_DIAGNOSTIC
     inference_diagnostic_run();
 #endif
+#if INFERENCE_LIVE
+    inference_setup_t setup;
+    platform_inference_init(&setup);
+    printf("AI LIVE init=%u allocation=%u arena=%lu Hz=%lu ICache=%u DCache=%u DWT=%u\r\n",
+           (unsigned)setup.init, (unsigned)setup.allocation, (unsigned long)setup.arena_used,
+           (unsigned long)setup.clock_hz, (unsigned)setup.icache, (unsigned)setup.dcache,
+           (unsigned)setup.cycle_counter_enabled);
+    fflush(stdout);
+#endif
     if (servo_ok) camera_diagnostic_init();
     return servo_ok;
 }
 
 void app_process(uint32_t now_ms)
 {
-    camera_diagnostic_poll();
+    camera_diagnostic_poll(now_ms);
 
     static uint32_t last_status_block_ms;
     static uint8_t led_step;

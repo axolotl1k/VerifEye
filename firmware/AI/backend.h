@@ -7,7 +7,11 @@
 extern "C" {
 #endif
 
-enum { AI_INPUT_BYTES = 144 * 192 * 3 };
+enum {
+    AI_INPUT_WIDTH = 144, AI_INPUT_HEIGHT = 112, AI_INPUT_CHANNELS = 3,
+    AI_INPUT_BYTES = AI_INPUT_WIDTH * AI_INPUT_HEIGHT * AI_INPUT_CHANNELS,
+    AI_INPUT_ZERO_POINT = -128
+};
 typedef struct {
     const int8_t *input;
     const int8_t *expected;
@@ -22,6 +26,7 @@ void ai_initialize(inference_setup_t *setup);
 int8_t *ai_input(void);
 const int8_t *ai_output(void);
 inference_status_t ai_invoke(void);
+ve_result_t ai_preprocess(const ve_frame_t *frame, int8_t *input);
 
 #ifdef __cplusplus
 }

@@ -21,8 +21,8 @@
   "input": {
     "shape": [
       1,
+      112,
       144,
-      192,
       3
     ],
     "dtype": "int8",
@@ -35,21 +35,21 @@
       16
     ],
     "dtype": "int8",
-    "scale": 0.00392155721783638,
+    "scale": 0.003921562805771828,
     "zero_point": -128
   },
   "preprocessing": {
     "mode": "full",
     "crop": "none",
     "source": "RGB565 little-endian 320x240 expanded by bit replication to RGB888",
-    "resize_width": 192,
-    "resize_height": 144,
+    "resize_width": 144,
+    "resize_height": 112,
     "resize": "TensorFlow bilinear half-pixel coordinates, antialias=False",
     "channels": "RGB",
     "normalization": "pixel / 255 before quantization"
   },
   "output_semantics": "16 per-class peak detection scores; select argmax. Scores do not necessarily sum to one. No coordinates are exposed.",
-  "localization": "Learned internal 18x24 spatial map with 16 classes and background; class-channel max pooling is inside TFLite.",
+  "localization": "Learned internal 14x18 map; class peak pooling remains inside TFLite.",
   "inference_dependencies": "No OpenCV, contour search, teacher annotations or external crop at inference.",
   "limitations": [
     "Validation shares physical labels, camera, sessions and three backgrounds with training.",
@@ -68,5 +68,6 @@
     "RESHAPE",
     "SOFTMAX",
     "STRIDED_SLICE"
-  ]
+  ],
+  "adaptation": "Original shared_patterns_v1 learned weights reused unchanged at smaller input resolution. No fitting."
 }

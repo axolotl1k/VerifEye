@@ -49,8 +49,9 @@ void ai_initialize(inference_setup_t *setup)
     if (!in || !out || !in->data.int8 || !out->data.int8 ||
         in->type != kTfLiteInt8 || out->type != kTfLiteInt8 ||
         in->bytes != AI_INPUT_BYTES || out->bytes != INFERENCE_CLASSES ||
-        in->dims->size != 4 || in->dims->data[0] != 1 || in->dims->data[1] != 144 ||
-        in->dims->data[2] != 192 || in->dims->data[3] != 3 ||
+        in->dims->size != 4 || in->dims->data[0] != 1 || in->dims->data[1] != AI_INPUT_HEIGHT ||
+        in->dims->data[2] != AI_INPUT_WIDTH || in->dims->data[3] != AI_INPUT_CHANNELS ||
+        in->params.zero_point != AI_INPUT_ZERO_POINT || in->params.scale != 1.0f / 255.0f ||
         out->dims->size != 2 || out->dims->data[0] != 1 ||
         out->dims->data[1] != INFERENCE_CLASSES) return;
     input = in;

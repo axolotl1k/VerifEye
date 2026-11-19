@@ -2,6 +2,7 @@
 #define PLATFORM_INFERENCE_H
 
 #include <stdint.h>
+#include "verifeye_contract.h"
 
 #ifdef __cplusplus
 extern "C" {
@@ -28,10 +29,21 @@ typedef struct {
     uint32_t invoke_cycles;
 } inference_case_t;
 
+typedef struct {
+    uint32_t frame_sequence;
+    uint32_t preprocess_us, invoke_us, total_us;
+    int8_t scores[INFERENCE_CLASSES];
+    uint8_t class_id;
+    const char *class_name;
+} inference_result_t;
+
 void platform_inference_publish(void *aligned_report, uint32_t bytes);
 
 void platform_inference_init(inference_setup_t *setup);
 void platform_inference_reference(unsigned index, inference_case_t *result);
+/* Foreground only. Caller retains ownership of the frame through return.
+ * On VE_OK, the scores are signed INT8 class peaks in model label order. */
+ve_result_t platform_inference_run(const ve_frame_t *frame, inference_result_t *result);
 
 #ifdef __cplusplus
 }
