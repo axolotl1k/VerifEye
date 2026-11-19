@@ -53,7 +53,8 @@ void ai_initialize(inference_setup_t *setup)
         in->dims->data[2] != AI_INPUT_WIDTH || in->dims->data[3] != AI_INPUT_CHANNELS ||
         in->params.zero_point != AI_INPUT_ZERO_POINT || in->params.scale != 1.0f / 255.0f ||
         out->dims->size != 2 || out->dims->data[0] != 1 ||
-        out->dims->data[1] != INFERENCE_CLASSES) return;
+        out->dims->data[1] != INFERENCE_CLASSES ||
+        out->params.zero_point != AI_OUTPUT_ZERO_POINT || out->params.scale != AI_OUTPUT_SCALE) return;
     input = in;
     output = out;
     setup->allocation = INFERENCE_OK;

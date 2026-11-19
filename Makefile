@@ -54,6 +54,7 @@ help:
 	@echo "  make build    - скомпілювати прошивку всередині Docker-образу $(IMAGE)"
 	@echo "  make flash    - прошити $(BIN) на STM32 за адресою 0x08000000"
 	@echo "  make monitor  - відкрити UART монітор на порту $(PORT)"
+	@echo "  make model-check - один раз розпізнати кадр на STM32 (INFERENCE_LIVE=1)"
 	@echo "  make clean    - очистити директорію збірки firmware/build"
 
 # Host-side tests and coverage
@@ -79,3 +80,8 @@ camera-capture: private capture_label_option := --label
 endif
 camera-capture:
 	@$(ARCH_PYTHON) tools/camera_capture.py $(CAMERA_CAPTURE_ARGS) $(capture_label_option)
+
+.PHONY: model-check
+MODEL_CHECK_ARGS ?=
+model-check:
+	@$(ARCH_PYTHON) tools/model_check.py $(MODEL_CHECK_ARGS)

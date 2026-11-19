@@ -76,6 +76,9 @@ void platform_inference_reference(unsigned index, inference_case_t *result)
 #endif
 
 #if INFERENCE_LIVE
+/* At scale ~1/255, 77 is the first quantized score at or above 0.30. */
+enum { MIN_MARKER_PEAK = 77 };
+
 static uint32_t elapsed_us(uint32_t cycles)
 {
     if (!runtime_setup.cycle_counter_enabled || runtime_setup.clock_hz == 0)
@@ -100,8 +103,16 @@ ve_result_t platform_inference_run(const ve_frame_t *frame, inference_result_t *
     if (invoked != INFERENCE_OK) return VE_IO_ERROR;
 
     memcpy(result->scores, ai_output(), sizeof(result->scores));
-    result->class_id = (uint8_t)top_class(result->scores);
-    result->class_name = ai_labels[result->class_id];
+    const unsigned top = top_class(result->scores);
+    const unsigned peak = (unsigned)((int)result->scores[top] - AI_OUTPUT_ZERO_POINT);
+    result->peak_score_permille = (uint16_t)((peak * 1000U + 127U) / 255U);
+    if (peak < MIN_MARKER_PEAK) {
+        result->class_id = INFERENCE_UNKNOWN_CLASS;
+        result->class_name = "UNKNOWN";
+    } else {
+        result->class_id = (uint8_t)top;
+        result->class_name = ai_labels[top];
+    }
     const uint32_t done = DWT->CYCCNT;
     result->preprocess_us = elapsed_us(ready - start);
     result->invoke_us = elapsed_us(finished - ready);
