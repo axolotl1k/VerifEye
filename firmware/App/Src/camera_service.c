@@ -161,6 +161,9 @@ static void finish_capture(ve_result_t status)
         g_camera_debug.captured_at_us = frame.captured_at_us;
     }
     g_camera_debug.capture_elapsed_us = elapsed_ms * 1000U;
+    g_camera_debug.timing_valid = status == VE_OK && report.timing_valid;
+    g_camera_debug.wait_vsync_us = report.wait_vsync_us;
+    g_camera_debug.vsync_dma_us = report.vsync_dma_us;
     publish_state(status == VE_OK ? CAMERA_FRAME_READY : CAMERA_FAILED, status);
 }
 
@@ -180,6 +183,9 @@ ve_result_t camera_capture_request(void)
     g_camera_debug.captured_at_us = 0U;
     g_camera_debug.processed_at_us = 0U;
     g_camera_debug.capture_elapsed_us = 0U;
+    g_camera_debug.timing_valid = 0U;
+    g_camera_debug.wait_vsync_us = 0U;
+    g_camera_debug.vsync_dma_us = 0U;
     g_camera_debug.events = 0U;
     g_camera_debug.dcmi_error = 0U;
     g_camera_debug.dma_error = 0U;

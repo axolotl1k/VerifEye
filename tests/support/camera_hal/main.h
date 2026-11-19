@@ -9,6 +9,8 @@ typedef struct { uint32_t CR, IER, RISR, MISR, DR; } DCMI_TypeDef;
 typedef struct { uint32_t CR, FCR, NDTR; } DMA_Stream_TypeDef;
 typedef struct { uint32_t LISR; } DMA_TypeDef;
 typedef struct { uint32_t CCR; } SCB_Type;
+typedef struct { uint32_t CTRL, LAR, CYCCNT; } DWT_Type;
+typedef struct { uint32_t DEMCR; } CoreDebug_Type;
 typedef struct { uint32_t unused; } I2C_HandleTypeDef;
 typedef struct DMA_HandleTypeDef DMA_HandleTypeDef;
 struct DMA_HandleTypeDef {
@@ -28,6 +30,9 @@ extern DCMI_TypeDef test_dcmi;
 extern DMA_Stream_TypeDef test_dma_stream;
 extern DMA_TypeDef test_dma;
 extern SCB_Type test_scb;
+extern DWT_Type test_dwt;
+extern CoreDebug_Type test_core_debug;
+extern uint32_t SystemCoreClock;
 extern DCMI_HandleTypeDef hdcmi;
 extern DMA_HandleTypeDef hdma_dcmi;
 extern I2C_HandleTypeDef hi2c1;
@@ -35,6 +40,10 @@ extern I2C_HandleTypeDef hi2c1;
 #define DMA2_Stream1 (&test_dma_stream)
 #define DMA2 (&test_dma)
 #define SCB (&test_scb)
+#define DWT (&test_dwt)
+#define CoreDebug (&test_core_debug)
+#define DWT_CTRL_CYCCNTENA_Msk 1U
+#define CoreDebug_DEMCR_TRCENA_Msk (1U << 24)
 #define DCMI_IRQn 78U
 #define DMA2_Stream1_IRQn 57U
 #define GPIO_PIN_RESET 0U
@@ -101,6 +110,7 @@ void __set_PRIMASK(uint32_t value);
 void __disable_irq(void);
 #define __DMB() ((void)0)
 #define __DSB() ((void)0)
+#define __ISB() ((void)0)
 void test_dcmi_reset(void);
 void HAL_NVIC_EnableIRQ(uint32_t irq);
 void HAL_NVIC_DisableIRQ(uint32_t irq);

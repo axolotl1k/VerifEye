@@ -23,6 +23,9 @@ typedef struct {
     uint32_t dma_end_ms;
     bool capture_active;
     bool dma_active;
+    bool timing_valid;
+    uint32_t wait_vsync_us;
+    uint32_t vsync_dma_us;
 } platform_camera_report_t;
 
 /* Foreground-only, after GPIO/DMA/DCMI/I2C initialization. */

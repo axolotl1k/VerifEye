@@ -58,6 +58,9 @@ typedef struct {
     uint32_t command;
     uint32_t release_sequence;
     uint32_t command_result;
+    uint32_t timing_valid;
+    uint32_t wait_vsync_us;
+    uint32_t vsync_dma_us;
 } camera_debug_t;
 
 extern volatile camera_debug_t g_camera_debug;

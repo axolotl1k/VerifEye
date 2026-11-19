@@ -169,6 +169,10 @@ static void camera_diagnostic_poll(uint32_t now_ms)
         g_camera_debug.sequence != camera_reported_sequence)
     {
         camera_reported_sequence = g_camera_debug.sequence;
+        if (g_camera_debug.state == CAMERA_FRAME_READY)
+            printf("CAMERA TIMING seq=%lu valid=%lu wait_vsync_us=%lu vsync_dma_us=%lu\r\n",
+                   (unsigned long)g_camera_debug.sequence, (unsigned long)g_camera_debug.timing_valid,
+                   (unsigned long)g_camera_debug.wait_vsync_us, (unsigned long)g_camera_debug.vsync_dma_us);
 #if INFERENCE_LIVE
         if (g_camera_debug.state == CAMERA_FRAME_READY && g_camera_debug.color_bars == 0U)
             camera_run_inference();

@@ -88,6 +88,22 @@ static volatile platform_camera_report_t irq_report;
 static volatile bool irq_armed;
 static bool quiescent;
 static void (*hal_dma_complete)(DMA_HandleTypeDef *);
+static uint32_t arm_cycles;
+static volatile uint32_t vsync_cycles, dma_cycles;
+static volatile bool vsync_seen;
+
+static void report_capture_timing(platform_camera_report_t *report)
+{
+    if (!vsync_seen || (report->events & PLATFORM_CAMERA_DMA_DONE) == 0U ||
+        (DWT->CTRL & DWT_CTRL_CYCCNTENA_Msk) == 0U || SystemCoreClock == 0U)
+        return;
+
+    const uint32_t wait_cycles = vsync_cycles - arm_cycles;
+    const uint32_t transfer_cycles = dma_cycles - vsync_cycles;
+    report->wait_vsync_us = (uint32_t)((uint64_t)wait_cycles * 1000000U / SystemCoreClock);
+    report->vsync_dma_us = (uint32_t)((uint64_t)transfer_cycles * 1000000U / SystemCoreClock);
+    report->timing_valid = true;
+}
 
 static uint32_t lock_events(void)
 {
@@ -147,6 +163,7 @@ ve_result_t platform_camera_capture_stop(platform_camera_report_t *final_report)
     __HAL_DCMI_DISABLE_IT(&hdcmi, DCMI_ALL_INTERRUPTS);
     if (final_report != NULL) sample_report(final_report);
     unlock_events(mask);
+    if (final_report != NULL) report_capture_timing(final_report);
 
     quiescent = false;
     /* HAL's abort accepts BUSY only; its DCMI error path may leave ABORT.
@@ -184,11 +201,18 @@ ve_result_t platform_camera_capture_init(void)
         hdcmi.Init.VSPolarity != DCMI_VSPOLARITY_HIGH ||
         hdcmi.Init.ExtendedDataMode != DCMI_EXTEND_DATA_8B ||
         hdcmi.Init.JPEGMode != DCMI_JPEG_DISABLE) return VE_INVALID;
+    CoreDebug->DEMCR |= CoreDebug_DEMCR_TRCENA_Msk;
+    DWT->LAR = 0xC5ACCE55U;
+    DWT->CTRL |= DWT_CTRL_CYCCNTENA_Msk;
+    __DSB();
+    __ISB();
     return platform_camera_capture_stop(NULL);
 }
 
 static void dma_complete(DMA_HandleTypeDef *dma)
 {
+    if (irq_armed && (irq_report.events & PLATFORM_CAMERA_DMA_DONE) == 0U)
+        dma_cycles = DWT->CYCCNT;
     /* Preserve bundled HAL bookkeeping (including enabling FRAME). */
     if (hal_dma_complete != NULL) hal_dma_complete(dma);
     if (irq_armed)
@@ -214,19 +238,21 @@ ve_result_t platform_camera_capture_start(uint8_t *data, uint32_t size_bytes,
     uint32_t mask = lock_events();
     clear_pending();
     irq_report = (platform_camera_report_t){ .generation = generation };
+    vsync_seen = false;
     hdcmi.ErrorCode = HAL_DCMI_ERROR_NONE;
     hdma_dcmi.ErrorCode = HAL_DMA_ERROR_NONE;
     irq_armed = true;
     quiescent = false;
     /* HAL_DCMI_Start_DMA forwards Length unchanged to HAL_DMA_Start_IT.
      * With PSIZE=MSIZE=word: 153600 bytes / sizeof(uint32_t) = 38400 units. */
+    arm_cycles = DWT->CYCCNT;
     HAL_StatusTypeDef started = HAL_DCMI_Start_DMA(&hdcmi, DCMI_MODE_SNAPSHOT,
                                                  (uint32_t)begin, size_bytes / 4U);
     hal_dma_complete = hdma_dcmi.XferCpltCallback;
     hdma_dcmi.XferCpltCallback = dma_complete;
     __HAL_DMA_DISABLE_IT(&hdma_dcmi, DMA_IT_HT);
     /* Observe incomplete frames even if DMA never reaches its target count. */
-    __HAL_DCMI_ENABLE_IT(&hdcmi, DCMI_IT_FRAME | DCMI_IT_ERR | DCMI_IT_OVR);
+    __HAL_DCMI_ENABLE_IT(&hdcmi, DCMI_IT_FRAME | DCMI_IT_ERR | DCMI_IT_OVR | DCMI_IT_VSYNC);
     HAL_NVIC_EnableIRQ(DCMI_IRQn);
     HAL_NVIC_EnableIRQ(DMA2_Stream1_IRQn);
     unlock_events(mask);
@@ -262,8 +288,19 @@ void HAL_DCMI_ErrorCallback(DCMI_HandleTypeDef *camera)
 
 void platform_camera_dcmi_irq(void)
 {
-    if (irq_armed) HAL_DCMI_IRQHandler(&hdcmi);
-    else __HAL_DCMI_CLEAR_FLAG(&hdcmi, DCMI_ALL_INTERRUPTS);
+    if (!irq_armed) {
+        __HAL_DCMI_CLEAR_FLAG(&hdcmi, DCMI_ALL_INTERRUPTS);
+        return;
+    }
+    if ((hdcmi.Instance->MISR & DCMI_IT_VSYNC) != 0U) {
+        if (!vsync_seen && (irq_report.events & (PLATFORM_CAMERA_DMA_DONE | PLATFORM_CAMERA_FRAME_END)) == 0U) {
+            vsync_cycles = DWT->CYCCNT;
+            vsync_seen = true;
+        }
+        __HAL_DCMI_DISABLE_IT(&hdcmi, DCMI_IT_VSYNC);
+        __HAL_DCMI_CLEAR_FLAG(&hdcmi, DCMI_IT_VSYNC);
+    }
+    HAL_DCMI_IRQHandler(&hdcmi);
 }
 
 void platform_camera_dma_irq(void)

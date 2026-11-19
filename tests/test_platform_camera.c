@@ -7,6 +7,9 @@ DCMI_TypeDef test_dcmi;
 DMA_Stream_TypeDef test_dma_stream;
 DMA_TypeDef test_dma;
 SCB_Type test_scb;
+DWT_Type test_dwt;
+CoreDebug_Type test_core_debug;
+uint32_t SystemCoreClock = 216000000U;
 DCMI_HandleTypeDef hdcmi;
 DMA_HandleTypeDef hdma_dcmi;
 I2C_HandleTypeDef hi2c1;
@@ -115,6 +118,7 @@ void setUp(void)
     memset(&test_dma_stream, 0, sizeof(test_dma_stream));
     memset(&test_dma, 0, sizeof(test_dma));
     test_scb.CCR = 0;
+    memset(&test_dwt, 0, sizeof(test_dwt));
     hdma_dcmi = (DMA_HandleTypeDef){.Instance = DMA2_Stream1,
         .Init = {.Mode = DMA_NORMAL, .PeriphDataAlignment = DMA_PDATAALIGN_WORD,
                  .MemDataAlignment = DMA_MDATAALIGN_WORD}};
@@ -132,6 +136,33 @@ void tearDown(void) { mask = 0; stop_result = HAL_OK; (void)platform_camera_capt
 
 static void start(uint32_t gen)
 { TEST_ASSERT_EQUAL(VE_OK, platform_camera_capture_start((uint8_t *)0x20000020U, 153600U, gen)); }
+
+static void test_vsync_to_dma_uses_first_edge_and_handles_cycle_wrap(void)
+{
+    test_dwt.CYCCNT = UINT32_MAX - 215U;
+    start(1);
+    test_dwt.CYCCNT = 216U;
+    test_dcmi.RISR = test_dcmi.MISR = DCMI_IT_VSYNC;
+    platform_camera_dcmi_irq();
+    TEST_ASSERT_BITS_LOW(DCMI_IT_VSYNC, test_dcmi.IER);
+    test_dwt.CYCCNT += 216U;
+    test_dcmi.RISR = test_dcmi.MISR = DCMI_IT_VSYNC;
+    platform_camera_dcmi_irq();
+    test_dwt.CYCCNT += 216U;
+    test_dma.LISR = DMA_FLAG_TCIF1_5;
+    platform_camera_dma_irq();
+    platform_camera_report_t report;
+    TEST_ASSERT_EQUAL(VE_OK, platform_camera_capture_stop(&report));
+    TEST_ASSERT_TRUE(report.timing_valid);
+    TEST_ASSERT_EQUAL_UINT32(2, report.wait_vsync_us);
+    TEST_ASSERT_EQUAL_UINT32(2, report.vsync_dma_us);
+
+    start(2);
+    test_dma.LISR = DMA_FLAG_TCIF1_5;
+    platform_camera_dma_irq();
+    TEST_ASSERT_EQUAL(VE_OK, platform_camera_capture_stop(&report));
+    TEST_ASSERT_FALSE(report.timing_valid);
+}
 
 static void test_word_count_callbacks_and_irq_mask_restore(void)
 {
@@ -298,6 +329,7 @@ static void test_cache_ranges_power_idempotence_and_tick_extension(void)
 int main(void)
 {
     UNITY_BEGIN();
+    RUN_TEST(test_vsync_to_dma_uses_first_edge_and_handles_cycle_wrap);
     RUN_TEST(test_word_count_callbacks_and_irq_mask_restore);
     RUN_TEST(test_errors_bypass_hal_dma_wait_and_are_latched);
     RUN_TEST(test_frame_before_dma_and_duplicate_callbacks_preserve_first_timestamp);
