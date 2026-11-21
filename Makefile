@@ -15,7 +15,7 @@ $(error CPU_ICACHE must be 0 or 1)
 endif
 endif
 INFERENCE_DIAGNOSTIC ?= 0
-INFERENCE_LIVE ?= 0
+INFERENCE_LIVE ?= $(if $(filter 1,$(INFERENCE_DIAGNOSTIC)),0,1)
 
 ifeq ($(OS),Windows_NT)
     USER_FLAG :=
@@ -41,7 +41,7 @@ build:
 build-sim:
 	docker run --rm -v $(CURDIR):/workspace -w /workspace \
 	   $(USER_FLAG) $(IMAGE) \
-	   make -C firmware all INSPECTION_SIMULATION=1
+	   make -C firmware all INSPECTION_SIMULATION=1 INFERENCE_LIVE=0
 
 flash:
 	$(ST_FLASH) --reset write $(BIN) 0x08000000

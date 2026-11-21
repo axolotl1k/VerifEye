@@ -12,7 +12,7 @@ typedef enum {
 } stream_t;
 
 static storage_result_t *storage_status;
-static const inspection_t *inspection;
+static inspection_t *inspection;
 static bool (*flash_ready)(void);
 static bool (*set_gate)(uint16_t);
 static bool (*set_calibration_light)(uint8_t);
@@ -380,6 +380,33 @@ static void command_simulate(const char *args)
 }
 #endif
 
+static bool has_real_inference(void)
+{
+    return inspection->services->inference_available && !inspection->services->simulation;
+}
+
+static void command_marker(char *args)
+{
+    const char *word = take_word(&args);
+    unsigned marker;
+    const bool disable = strcmp(word, "off") == 0;
+    if (*args != '\0' || (!disable && !parse_number(word, 15U, &marker)))
+    {
+        reply("Usage: marker <0..15|off>\r\n");
+    }
+    else if (inspection->automatic || inspection->state != INS_IDLE)
+    {
+        reply("marker: requires IDLE in MANUAL\r\n");
+    }
+    else
+    {
+        inspection->config.allowed_markers = disable ? 0U : (uint16_t)(1U << marker);
+        char line[32];
+        (void)snprintf(line, sizeof(line), "marker: %s\r\n", word);
+        reply(line);
+    }
+}
+
 static bool inspection_uses_devices(const char *command)
 {
     static const char *const commands[] = {
@@ -415,6 +442,7 @@ static void dispatch(char *line)
 #ifdef INSPECTION_SIMULATION
         reply("simulate <pass|reject>\r\n");
 #endif
+        if (has_real_inference()) { reply("marker <0..15|off>\r\n"); }
     }
 #ifdef INSPECTION_SIMULATION
     else if (strcmp(command, "simulate") == 0) { command_simulate(args); }
@@ -441,6 +469,7 @@ static void dispatch(char *line)
     else if (strcmp(command, "mv") == 0) { command_move(args); }
     else if (strcmp(command, "rm") == 0 || strcmp(command, "rmdir") == 0) { command_remove(command, args); }
     else if (strcmp(command, "format") == 0) { command_format(args, armed); }
+    else if (strcmp(command, "marker") == 0 && has_real_inference()) { command_marker(args); }
     else if (strcmp(command, "gate") == 0) { command_gate(args); }
     else if (strcmp(command, "light") == 0) { command_light(args); }
     else if (strcmp(command, "snap") == 0 && *args == '\0') { reply("snap: UNAVAILABLE\r\n"); }
@@ -451,7 +480,7 @@ static void dispatch(char *line)
     }
 }
 
-void console_init(storage_result_t *status, const inspection_t *machine,
+void console_init(storage_result_t *status, inspection_t *machine,
                   bool (*is_flash_ready)(void),
                   bool (*set_gate_angle)(uint16_t), bool (*set_light)(uint8_t))
 {

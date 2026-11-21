@@ -409,7 +409,7 @@ static void rejects_invalid_configuration(void)
     config.score_scale = 0U;
     TEST_ASSERT_FALSE(inspection_init(&fsm, &config, &services, &io));
     config.score_scale = 1000U;
-    config.capture_timeout_ms = 101U;
+    config.capture_timeout_ms = 1001U;
     TEST_ASSERT_FALSE(inspection_init(&fsm, &config, &services, &io));
     config.capture_timeout_ms = 100U;
     config.neutral_angle = config.reject_angle;

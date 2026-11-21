@@ -177,7 +177,7 @@ bool inspection_init(inspection_t *s, const inspection_config_t *config,
         (services->camera_available && (services->camera_process == NULL ||
          services->capture_request == NULL || services->frame_get == NULL || services->frame_release == NULL)) ||
         (services->inference_available && services->infer == NULL) ||
-        config->score_scale == 0U || config->capture_timeout_ms == 0U || config->capture_timeout_ms > 100U ||
+        config->score_scale == 0U || config->capture_timeout_ms == 0U || config->capture_timeout_ms > 1000U ||
         config->settle_ms > 1000U || config->storage_timeout_ms == 0U || config->storage_timeout_ms > 60000U ||
         config->pass_angle < 45U || config->pass_angle > 135U ||
         config->reject_angle < 45U || config->reject_angle > 135U ||

@@ -23,7 +23,7 @@ typedef enum {
 
 typedef enum { INS_LED_IDLE, INS_LED_BUSY, INS_LED_PASS, INS_LED_REJECT, INS_LED_FAULT } inspection_led_t;
 typedef enum { INS_PASS, INS_REJECT, INS_ERROR } inspection_outcome_t;
-typedef enum { INS_RGB565_LE } inspection_pixel_format_t;
+typedef enum { INS_RGB565_LE, INS_PIXEL_UNSUPPORTED } inspection_pixel_format_t;
 
 typedef struct {
     const uint8_t *pixels;
@@ -103,6 +103,9 @@ const char *inspection_state_name(inspection_state_t);
 const char *inspection_error_name(inspection_error_t);
 
 extern const inspection_services_t inspection_services;
+#if INFERENCE_LIVE
+const inspection_services_t *inspection_live_services_init(bool camera_ready, bool inference_ready);
+#endif
 
 #ifdef INSPECTION_SIMULATION
 void inspection_simulate_pass(bool pass);

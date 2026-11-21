@@ -4,7 +4,7 @@
 #include "storage.h"
 #include "inspection.h"
 
-void console_init(storage_result_t *storage_status, const inspection_t *inspection,
+void console_init(storage_result_t *storage_status, inspection_t *inspection,
                   bool (*flash_ready)(void),
                   bool (*set_gate)(uint16_t angle), bool (*set_calibration_light)(uint8_t percent));
 void console_process(void);

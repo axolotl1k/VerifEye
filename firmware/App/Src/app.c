@@ -80,7 +80,11 @@ static const inspection_config_t inspection_config = {
     .neutral_angle = 90U,
     .score_scale = 1000U,
     .settle_ms = 10U,
+#if INFERENCE_LIVE && !defined(INSPECTION_SIMULATION)
+    .capture_timeout_ms = 250U,
+#else
     .capture_timeout_ms = 100U,
+#endif
     .storage_timeout_ms = 500U,
 };
 
@@ -210,7 +214,7 @@ static const inspection_io_t inspection_io = {
 };
 
 #ifndef INSPECTION_SIMULATION
-static void camera_diagnostic_init(void)
+static bool camera_diagnostic_init(void)
 {
     camera_reported_sequence = 0U;
     ve_result_t camera_status = camera_service_init();
@@ -230,9 +234,16 @@ static void camera_diagnostic_init(void)
         g_camera_debug.command = CAMERA_DEBUG_CAPTURE;
 #endif
     fflush(stdout);
+    return camera_status == VE_OK;
 }
 
 #if INFERENCE_LIVE
+static bool camera_diagnostics_busy(void)
+{
+    return model_check != MODEL_CHECK_IDLE || g_camera_debug.state == CAMERA_CAPTURING ||
+           g_camera_debug.state == CAMERA_FRAME_READY;
+}
+
 static void model_check_error(const char *stage, ve_result_t status)
 {
     printf("MODEL CHECK ERROR stage=%s status=%u\r\n", stage, (unsigned)status);
@@ -242,7 +253,8 @@ static void model_check_error(const char *stage, ve_result_t status)
 static void model_check_process(uint32_t now_ms)
 {
     if (platform_monitor_take_infer()) {
-        if (model_check == MODEL_CHECK_IDLE)
+        if (model_check == MODEL_CHECK_IDLE && !inspection.automatic &&
+            inspection.state == INS_IDLE && inspection_quiescent(&inspection))
             model_check = MODEL_CHECK_WAIT_SENSOR;
         else
             model_check_error("request", VE_BUSY);
@@ -293,8 +305,22 @@ static void model_check_process(uint32_t now_ms)
 static void camera_diagnostic_poll(void)
 {
     uint32_t camera_command = g_camera_debug.command;
-    camera_service_process();
-    camera_diagnostic_process();
+#if INFERENCE_LIVE
+    if (camera_command != 0U && (inspection.automatic || model_check != MODEL_CHECK_IDLE ||
+        inspection.state != INS_IDLE || !inspection_quiescent(&inspection)))
+    {
+        g_camera_debug.command = 0U;
+        g_camera_debug.command_result = VE_BUSY;
+    }
+    else
+#endif
+    {
+#if !INFERENCE_LIVE
+        camera_service_process();
+#endif
+        camera_diagnostic_process();
+    }
+
     if (camera_command != 0U)
     {
         printf("CAMERA CMD=%lu result=%lu state=%lu\r\n",
@@ -446,10 +472,18 @@ bool app_init(void)
            (unsigned)setup.cycle_counter_enabled);
     fflush(stdout);
 #endif
-    if (servo_ok) camera_diagnostic_init();
 #if INFERENCE_LIVE
+    const bool camera_ready = servo_ok && camera_diagnostic_init();
+    const inspection_services_t *services = inspection_live_services_init(
+        camera_ready, setup.init == INFERENCE_OK && setup.allocation == INFERENCE_OK);
+    model_check = MODEL_CHECK_IDLE;
     if (servo_ok) platform_monitor_start();
+#else
+    if (servo_ok) (void)camera_diagnostic_init();
 #endif
+#endif
+#if !INFERENCE_LIVE || defined(INSPECTION_SIMULATION)
+    const inspection_services_t *services = &inspection_services;
 #endif
 
     calibration_light = false;
@@ -460,7 +494,7 @@ bool app_init(void)
     mode_stop = mode.pressed;
     mode_pressed_ms = mode.changed_at_ms;
     const bool inspection_ok = inspection_init(&inspection, &inspection_config,
-                                               &inspection_services, &inspection_io);
+                                               services, &inspection_io);
     if (inspection_ok)
     {
         console_init(&storage_state, &inspection, console_flash_ready, set_gate, set_calibration_light);
@@ -505,8 +539,13 @@ void app_process(uint32_t now_ms)
     }
     if (mode_button.stable && (uint32_t)(now_ms - mode_pressed_ms) >= 800U) { mode_stop = true; }
 
+#if INFERENCE_LIVE && !defined(INSPECTION_SIMULATION)
+    const bool diagnostic_busy = !inspection.automatic && camera_diagnostics_busy();
+#else
+    const bool diagnostic_busy = false;
+#endif
     const bool mode_released = mode_was_pressed && !mode_button.stable;
-    const bool mode_requested = mode_released && !mode_stop && inspection.state == INS_IDLE;
+    const bool mode_requested = mode_released && !mode_stop && !diagnostic_busy && inspection.state == INS_IDLE;
     const bool toggle_mode = mode_requested && sensor_ok && prepare_mode_switch(now_ms);
     if (calibration_light && (trigger_pressed || mode_stop || !sensor_ok))
     {
@@ -515,7 +554,7 @@ void app_process(uint32_t now_ms)
     const inspection_input_t input = {
         .sensor_ok = sensor_ok,
         .storage_ready = storage_state == STORAGE_OK && !platform_storage_read_only(),
-        .console_busy = console_busy(),
+        .console_busy = console_busy() || diagnostic_busy,
         .trigger = trigger_pressed && !calibration_light,
         .acknowledge = trigger_pressed,
         .toggle_mode = toggle_mode,
