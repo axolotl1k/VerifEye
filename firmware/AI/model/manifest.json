@@ -1,0 +1,150 @@
+{
+  "model_sha256": "9a5f91218e8999ca1bd343fec575de97feb11ba2eceb3df35ecb9994668281fb",
+  "model_bytes": 60296,
+  "input_shape": [
+    1,
+    112,
+    144,
+    3
+  ],
+  "reference_suite": [
+    {
+      "class_name": "green_circle",
+      "class_id": 0,
+      "source_file": "dataset/raw/green_circle/green_circle_005.png",
+      "input": "reference/green_circle/input_int8.bin",
+      "output": "reference/green_circle/output_int8.bin",
+      "output_values": [
+        84,
+        -127,
+        -57,
+        -127,
+        -125,
+        -127,
+        -127,
+        -128,
+        -128,
+        -124,
+        -128,
+        -128,
+        -83,
+        -127,
+        -110,
+        -128
+      ]
+    },
+    {
+      "class_name": "lightblue_cross",
+      "class_id": 5,
+      "source_file": "dataset/raw/lightblue_cross/lightblue_cross_001.png",
+      "input": "reference/lightblue_cross/input_int8.bin",
+      "output": "reference/lightblue_cross/output_int8.bin",
+      "output_values": [
+        -126,
+        -29,
+        -127,
+        -127,
+        -127,
+        84,
+        -125,
+        -115,
+        -128,
+        -127,
+        -128,
+        -128,
+        -128,
+        -123,
+        -128,
+        -128
+      ]
+    },
+    {
+      "class_name": "pink_square",
+      "class_id": 10,
+      "source_file": "dataset/raw/pink_square/pink_square_005.png",
+      "input": "reference/pink_square/input_int8.bin",
+      "output": "reference/pink_square/output_int8.bin",
+      "output_values": [
+        -128,
+        -127,
+        -127,
+        -128,
+        -128,
+        -128,
+        -127,
+        -128,
+        -126,
+        -122,
+        124,
+        -79,
+        -128,
+        -128,
+        -127,
+        -128
+      ]
+    },
+    {
+      "class_name": "yellow_triangle",
+      "class_id": 15,
+      "source_file": "dataset/raw/yellow_triangle/yellow_triangle_003.png",
+      "input": "reference/yellow_triangle/input_int8.bin",
+      "output": "reference/yellow_triangle/output_int8.bin",
+      "output_values": [
+        -126,
+        -127,
+        -116,
+        -77,
+        -127,
+        -127,
+        -122,
+        -120,
+        -128,
+        -121,
+        -124,
+        -109,
+        -120,
+        -122,
+        -47,
+        80
+      ]
+    }
+  ],
+  "artifacts": {
+    "model_int8.tflite": {
+      "bytes": 60296,
+      "sha256": "9a5f91218e8999ca1bd343fec575de97feb11ba2eceb3df35ecb9994668281fb"
+    },
+    "reference/green_circle/input_int8.bin": {
+      "bytes": 48384,
+      "sha256": "da9484e376ca7bffea79b6b18c4f11146a24315719527045c74540c8fc9be432"
+    },
+    "reference/green_circle/output_int8.bin": {
+      "bytes": 16,
+      "sha256": "e877f47cfcd1b0dd4e88f07bbb66df6c9cd0a8f46e8e49fbecf045b8716c2e84"
+    },
+    "reference/lightblue_cross/input_int8.bin": {
+      "bytes": 48384,
+      "sha256": "3c82529088b75181246f12c1575bb793b524c1c0e7d528587d4c951a3f1341f1"
+    },
+    "reference/lightblue_cross/output_int8.bin": {
+      "bytes": 16,
+      "sha256": "2a8c77e664427163fe09d658732755848f0744f552e3a1096db2bdea106a6fdc"
+    },
+    "reference/pink_square/input_int8.bin": {
+      "bytes": 48384,
+      "sha256": "649cc212f0f9ca3d7d711cfd9976e8fa910f75b11052a222b03b4fcd3975ace9"
+    },
+    "reference/pink_square/output_int8.bin": {
+      "bytes": 16,
+      "sha256": "b387e04fc015a4850bd5efcf672257f5bb0bed69e5803ea72256ad42aa80d9fb"
+    },
+    "reference/yellow_triangle/input_int8.bin": {
+      "bytes": 48384,
+      "sha256": "228e51ca050eb4f51a773a8ffaab80d9addb4e90641c36f223fa9537a5893887"
+    },
+    "reference/yellow_triangle/output_int8.bin": {
+      "bytes": 16,
+      "sha256": "777f9aa58b14b4257dd1a03e3d11c93f4c82cfc8b82ec747e1e2045d6b6cea22"
+    }
+  }
+}

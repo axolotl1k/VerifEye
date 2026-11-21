@@ -10,8 +10,12 @@ INCLUDE = re.compile(r'^\s*#\s*include\s*[<"]([^">]+)[">]', re.MULTILINE)
 COMMENTS = re.compile(r'/\*.*?\*/|//[^\n]*', re.DOTALL)
 HAL_ACCESS = re.compile(r'\b(?:HAL_\w+|__HAL_\w+)\b')
 HEADERS = {}
+FB_INCLUDE = FIRMWARE / "AI/vendor/flatbuffers/include"
 for header in FIRMWARE.rglob("*.h"):
-    HEADERS.setdefault(header.name, []).append(header.resolve())
+    # FlatBuffers exports names such as <flatbuffers/string.h>, alongside libc's <string.h>.
+    name = header.relative_to(FB_INCLUDE).as_posix() if header.is_relative_to(FB_INCLUDE) else header.name
+    HEADERS.setdefault(name, []).append(header.resolve())
+    HEADERS.setdefault(header.relative_to(FIRMWARE).as_posix(), [header.resolve()])
 
 
 def source(path):
@@ -34,7 +38,7 @@ def check_includes(path, layer, visited, chain):
     for match in INCLUDE.finditer(source(path)):
         name = match.group(1)
         local = (path.parent / name).resolve()
-        candidates = [local] if local.is_file() else HEADERS.get(Path(name).name, [])
+        candidates = [local] if local.is_file() else HEADERS.get(name, HEADERS.get(Path(name).name, []))
         for target in candidates:
             if not target.is_relative_to(FIRMWARE):
                 errors.append(f"{chain} -> {name}: include outside firmware")
