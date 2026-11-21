@@ -16,6 +16,12 @@
 #include "platform_uart.h"
 #include <stdarg.h>
 #include <string.h>
+volatile camera_debug_t g_camera_debug;
+ve_result_t app_capture_init_result, app_bars_result;
+unsigned app_capture_inits, app_bars_calls, app_capture_requests;
+unsigned app_capture_polls, app_diagnostic_polls;
+unsigned app_call_order, app_capture_order, app_diagnostic_order, app_buttons_order;
+bool app_capture_prerequisites, app_camera_powered;
 enum app_failure app_failure;
 char app_log[32768];
 unsigned app_adc_reads, app_flash_reads, app_camera_reads, app_led_calls;
@@ -41,6 +47,12 @@ void app_log_clear(void) { app_log[0] = '\0'; }
 void app_fakes_reset(void)
 {
     app_failure = FAIL_NONE;
+    g_camera_debug = (camera_debug_t){0};
+    app_capture_init_result = app_bars_result = VE_OK;
+    app_capture_inits = app_bars_calls = app_capture_requests = 0;
+    app_capture_polls = app_diagnostic_polls = 0;
+    app_call_order = app_capture_order = app_diagnostic_order = app_buttons_order = 0;
+    app_capture_prerequisites = app_camera_powered = false;
     app_log_clear();
     app_adc_reads = 0;
     app_adc_value = 2620U;
@@ -335,6 +347,7 @@ void app_button_edge(bool mode, bool pressed, uint32_t now_ms)
 void platform_buttons_take_events(platform_button_event_t *trigger,
                                   platform_button_event_t *mode)
 {
+    app_buttons_order = ++app_call_order;
     *trigger = trigger_event;
     *mode = mode_event;
     trigger_event.changed = false;
@@ -413,6 +426,7 @@ bool ov5640_read_id(ov5640_t* d, uint16_t* id)
 
 void platform_camera_power_on(void)
 {
+    app_camera_powered = true;
 }
 
 const ov5640_ops_t* platform_camera_get_ops(void)
@@ -454,4 +468,36 @@ bool platform_uart_log_write_bytes(const void *data, size_t size)
     memcpy(app_log + used, data, size);
     app_log[used + size] = '\0';
     return true;
+}
+
+ve_result_t camera_service_init(void)
+{
+    app_capture_inits++;
+    app_capture_prerequisites = app_camera_powered && app_camera_reads > 0;
+    g_camera_debug.state = app_capture_init_result == VE_OK ? CAMERA_IDLE : CAMERA_FAILED;
+    return app_capture_init_result;
+}
+ve_result_t camera_service_set_color_bars(bool enabled)
+{
+    app_bars_calls++;
+    g_camera_debug.color_bars = enabled;
+    return app_bars_result;
+}
+void camera_service_process(void)
+{
+    app_capture_polls++;
+    app_capture_order = ++app_call_order;
+}
+void camera_diagnostic_process(void)
+{
+    app_diagnostic_polls++;
+    app_diagnostic_order = ++app_call_order;
+    if (g_camera_debug.command == CAMERA_DEBUG_CAPTURE)
+    {
+        app_capture_requests++;
+        g_camera_debug.sequence++;
+        g_camera_debug.state = CAMERA_CAPTURING;
+        g_camera_debug.command_result = VE_OK;
+    }
+    g_camera_debug.command = 0;
 }

@@ -2,6 +2,16 @@
 #include "console.h"
 #include "inspection.h"
 #include "storage.h"
+#ifndef INSPECTION_SIMULATION
+#if INFERENCE_DIAGNOSTIC
+#include "inference_diagnostic.h"
+#endif
+#if INFERENCE_LIVE
+#include "platform_inference.h"
+#include "platform_monitor.h"
+#endif
+#include "camera_service.h"
+#endif
 
 #include "servo.h"
 #include "photoresistor.h"
@@ -22,6 +32,13 @@
 #include <stdio.h>
 #include <string.h>
 
+#ifndef CAMERA_DIAGNOSTIC_COLOR_BARS
+#define CAMERA_DIAGNOSTIC_COLOR_BARS 0
+#endif
+#if CAMERA_DIAGNOSTIC_COLOR_BARS != 0 && CAMERA_DIAGNOSTIC_COLOR_BARS != 1
+#error CAMERA_DIAGNOSTIC_COLOR_BARS_must_be_0_or_1
+#endif
+
 #define W25Q64_EXPECTED_JEDEC_ID (0xEF4017U)
 #define BEAM_LIGHT_PERCENT 50U
 #define BEAM_LIGHT_SETTLE_MS 100U
@@ -30,7 +47,14 @@ static servo_t servo;
 static photoresistor_t photoresistor;
 static backlight_t backlight;
 static w25q64_t flash;
-static ov5640_t camera;
+static ov5640_t camera; /* Read-only ID checks; configuration belongs to camera_service. */
+#ifndef INSPECTION_SIMULATION
+static uint32_t camera_reported_sequence;
+#if INFERENCE_LIVE
+static enum { MODEL_CHECK_IDLE, MODEL_CHECK_WAIT_SENSOR, MODEL_CHECK_CAPTURING } model_check;
+static uint32_t camera_initialized_ms;
+#endif
+#endif
 
 static button_t trigger_button;
 static button_t mode_button;
@@ -185,6 +209,128 @@ static const inspection_io_t inspection_io = {
     .indicate = inspection_led,
 };
 
+#ifndef INSPECTION_SIMULATION
+static void camera_diagnostic_init(void)
+{
+    camera_reported_sequence = 0U;
+    ve_result_t camera_status = camera_service_init();
+#if CAMERA_DIAGNOSTIC_COLOR_BARS
+    if (camera_status == VE_OK)
+        camera_status = camera_service_set_color_bars(true);
+#endif
+    printf("CAMERA INIT result=%u sensor_error=%lu reg=0x%04lX expected=0x%02lX observed=0x%02lX\r\n",
+           (unsigned)camera_status, (unsigned long)g_camera_debug.sensor_error,
+           (unsigned long)g_camera_debug.failed_register,
+           (unsigned long)g_camera_debug.expected_register_value,
+           (unsigned long)g_camera_debug.observed_register_value);
+#if INFERENCE_LIVE
+    camera_initialized_ms = platform_camera_now_ms();
+#else
+    if (camera_status == VE_OK)
+        g_camera_debug.command = CAMERA_DEBUG_CAPTURE;
+#endif
+    fflush(stdout);
+}
+
+#if INFERENCE_LIVE
+static void model_check_error(const char *stage, ve_result_t status)
+{
+    printf("MODEL CHECK ERROR stage=%s status=%u\r\n", stage, (unsigned)status);
+    fflush(stdout);
+}
+
+static void model_check_process(uint32_t now_ms)
+{
+    if (platform_monitor_take_infer()) {
+        if (model_check == MODEL_CHECK_IDLE)
+            model_check = MODEL_CHECK_WAIT_SENSOR;
+        else
+            model_check_error("request", VE_BUSY);
+    }
+
+    if (model_check == MODEL_CHECK_WAIT_SENSOR) {
+        if ((uint32_t)(now_ms - camera_initialized_ms) < 500U) return; /* Sensor auto exposure. */
+        const ve_result_t started = g_camera_debug.color_bars != 0U
+            ? VE_UNSUPPORTED : camera_capture_request();
+        if (started == VE_OK) {
+            model_check = MODEL_CHECK_CAPTURING;
+        } else {
+            model_check_error("capture", started);
+            model_check = MODEL_CHECK_IDLE;
+        }
+    }
+
+    if (model_check != MODEL_CHECK_CAPTURING) return;
+    ve_frame_t frame;
+    const ve_result_t ready = camera_frame_get(&frame);
+    if (ready == VE_NOT_READY) return;
+    model_check = MODEL_CHECK_IDLE;
+    if (ready != VE_OK) {
+        model_check_error("capture", ready);
+        return;
+    }
+
+    inference_result_t result;
+    const uint32_t capture_us = g_camera_debug.capture_elapsed_us;
+    const uint64_t started_at_us = g_camera_debug.started_at_us;
+    const ve_result_t status = platform_inference_run(&frame, &result);
+    const uint32_t request_to_result_ms = (uint32_t)((platform_camera_now_us() - started_at_us) / 1000U);
+    const ve_result_t released = camera_frame_release(frame.sequence);
+    if (status != VE_OK || released != VE_OK) {
+        model_check_error(status != VE_OK ? "inference" : "release",
+                          status != VE_OK ? status : released);
+        return;
+    }
+    printf("MODEL CHECK OK seq=%lu class=%u name=%s score_permille=%u capture_us=%lu preprocess_us=%lu invoke_us=%lu total_ms=%lu\r\n",
+           (unsigned long)result.frame_sequence, (unsigned)result.class_id, result.class_name,
+           (unsigned)result.peak_score_permille,
+           (unsigned long)capture_us, (unsigned long)result.preprocess_us,
+           (unsigned long)result.invoke_us, (unsigned long)request_to_result_ms);
+    fflush(stdout);
+}
+#endif
+
+static void camera_diagnostic_poll(void)
+{
+    uint32_t camera_command = g_camera_debug.command;
+    camera_service_process();
+    camera_diagnostic_process();
+    if (camera_command != 0U)
+    {
+        printf("CAMERA CMD=%lu result=%lu state=%lu\r\n",
+               (unsigned long)camera_command,
+               (unsigned long)g_camera_debug.command_result,
+               (unsigned long)g_camera_debug.state);
+        fflush(stdout);
+    }
+    if ((g_camera_debug.state == CAMERA_FRAME_READY ||
+         g_camera_debug.state == CAMERA_FAILED) &&
+        g_camera_debug.sequence != camera_reported_sequence)
+    {
+        camera_reported_sequence = g_camera_debug.sequence;
+        if (g_camera_debug.state == CAMERA_FRAME_READY)
+            printf("CAMERA TIMING seq=%lu valid=%lu wait_vsync_us=%lu vsync_dma_us=%lu\r\n",
+                   (unsigned long)g_camera_debug.sequence, (unsigned long)g_camera_debug.timing_valid,
+                   (unsigned long)g_camera_debug.wait_vsync_us, (unsigned long)g_camera_debug.vsync_dma_us);
+        printf("CAMERA DONE state=%lu result=%lu seq=%lu addr=0x%08lX bytes=%lu capture_us=%lu guards=%lu/%lu events=%lu remaining=%lu dcmi=%lu dma=%lu\r\n",
+               (unsigned long)g_camera_debug.state,
+               (unsigned long)g_camera_debug.result,
+               (unsigned long)g_camera_debug.sequence,
+               (unsigned long)g_camera_debug.buffer_address,
+               (unsigned long)g_camera_debug.payload_bytes,
+               (unsigned long)g_camera_debug.capture_elapsed_us,
+               (unsigned long)g_camera_debug.guard_before_ok,
+               (unsigned long)g_camera_debug.guard_after_ok,
+               (unsigned long)g_camera_debug.events,
+               (unsigned long)g_camera_debug.remaining_words,
+               (unsigned long)g_camera_debug.dcmi_error,
+               (unsigned long)g_camera_debug.dma_error);
+        fflush(stdout);
+    }
+}
+
+#endif
+
 bool app_init(void)
 {
     if (!w25q64_init(&flash, platform_flash_get_ops()))
@@ -287,6 +433,25 @@ bool app_init(void)
     button_init(&trigger_button, trigger.pressed, trigger.changed_at_ms, 30U);
     button_init(&mode_button, mode.pressed, mode.changed_at_ms, 30U);
 
+#ifndef INSPECTION_SIMULATION
+#if INFERENCE_DIAGNOSTIC
+    inference_diagnostic_run();
+#endif
+#if INFERENCE_LIVE
+    inference_setup_t setup;
+    platform_inference_init(&setup);
+    printf("AI LIVE init=%u allocation=%u arena=%lu Hz=%lu ICache=%u DCache=%u DWT=%u\r\n",
+           (unsigned)setup.init, (unsigned)setup.allocation, (unsigned long)setup.arena_used,
+           (unsigned long)setup.clock_hz, (unsigned)setup.icache, (unsigned)setup.dcache,
+           (unsigned)setup.cycle_counter_enabled);
+    fflush(stdout);
+#endif
+    if (servo_ok) camera_diagnostic_init();
+#if INFERENCE_LIVE
+    if (servo_ok) platform_monitor_start();
+#endif
+#endif
+
     calibration_light = false;
     beam_light_settling = false;
     sensor_sampled = false;
@@ -305,6 +470,13 @@ bool app_init(void)
 
 void app_process(uint32_t now_ms)
 {
+#ifndef INSPECTION_SIMULATION
+    camera_diagnostic_poll();
+#if INFERENCE_LIVE
+    model_check_process(now_ms);
+#endif
+#endif
+
     if (beam_light_settling && (uint32_t)(now_ms - beam_light_started_ms) >= BEAM_LIGHT_SETTLE_MS)
     {
         beam_light_settling = false;

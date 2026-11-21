@@ -38,6 +38,19 @@ def main():
         "button_exti": ["firmware/Devices/Src/button.c",
                         "firmware/Platform/Src/platform_buttons.c", "tests/test_button_exti.c"],
     }
+    groups["app_bars"] = groups["app"]
+    groups["camera_service"] = [
+        "firmware/App/Src/camera_service.c", "firmware/Devices/Src/ov5640.c",
+        "tests/test_camera_service.c", "tests/support/camera_platform_fake.c",
+        "tests/support/camera_sensor_fake.c",
+    ]
+    groups["ov5640_config"] = [
+        "firmware/Devices/Src/ov5640.c", "tests/test_ov5640_config.c",
+        "tests/support/camera_sensor_fake.c",
+    ]
+    groups["platform_camera"] = [
+        "firmware/Platform/Src/platform_camera.c", "tests/test_platform_camera.c",
+    ]
     unity_object = build / "unity.o"
     subprocess.run([args.cc, f"-I{unity / 'src'}", "-std=c11", "-O0", "-g", "-c",
                     str(unity / "src/unity.c"), "-o", str(unity_object)], cwd=ROOT, check=True)
@@ -50,6 +63,10 @@ def main():
             extra = []
             if source in ("firmware/App/Src/app.c", "firmware/App/Src/console.c"):
                 extra += ["-include", "tests/support/app_stdio.h"]
+            if group in ("app", "app_bars"):
+                extra += [f"-DCAMERA_DIAGNOSTIC_COLOR_BARS={int(group == 'app_bars')}"]
+            if group == "platform_camera":
+                extra += ["-Itests/support/camera_hal"]
             if group == "button_exti":
                 extra += ["-Itests/support/buttons_hal"]
             subprocess.run([args.cc, *includes, *flags, *extra, "-c", source, "-o", str(obj)],
@@ -61,9 +78,11 @@ def main():
         executables.append(exe)
     for exe in executables:
         subprocess.run([str(exe)], cwd=ROOT, check=True)
-    for runner in ["test_storage.py"]:
-        subprocess.run([sys.executable, str(ROOT / "tools" / runner), "--cc", args.cc],
-                       cwd=ROOT, check=True)
+    subprocess.run([sys.executable, str(ROOT / "tools/test_storage.py"), "--cc", args.cc],
+                   cwd=ROOT, check=True)
+    for pattern in ("test_capture_frame.py", "test_camera_capture.py"):
+        subprocess.run([sys.executable, "-B", "-m", "unittest", "discover",
+                        "-s", "tests", "-p", pattern, "-v"], cwd=ROOT, check=True)
 
 
 if __name__ == "__main__":

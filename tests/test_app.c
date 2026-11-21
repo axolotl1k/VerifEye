@@ -65,9 +65,9 @@ static void test_app_schedules_adc_and_uses_buttons_for_inspection(void)
     TEST_ASSERT_TRUE(app_init());
     app_uart_output[0] = '\0';
     app_uart_write_calls = 0U;
+    app_process(0U);
     app_log_clear();
 
-    app_process(0U);
     TEST_ASSERT_EQUAL_UINT(1U, app_adc_reads);
     app_process(1U);
     TEST_ASSERT_EQUAL_UINT(1U, app_adc_reads);
@@ -526,6 +526,96 @@ static void test_auto_shared_led_rejects_override_and_turns_off_on_manual(void)
     expect_log("state=IDLE mode=MANUAL error=NONE");
 }
 
+static void test_camera_boot_request_and_processing_order(void)
+{
+    TEST_ASSERT_TRUE(app_init());
+    TEST_ASSERT_TRUE(app_capture_prerequisites);
+    TEST_ASSERT_EQUAL_UINT(1, app_capture_inits);
+    TEST_ASSERT_EQUAL_UINT(CAMERA_DIAGNOSTIC_COLOR_BARS, app_bars_calls);
+    TEST_ASSERT_EQUAL_UINT(CAMERA_DIAGNOSTIC_COLOR_BARS, g_camera_debug.color_bars);
+    TEST_ASSERT_EQUAL_UINT(CAMERA_DEBUG_CAPTURE, g_camera_debug.command);
+    expect_log("CAMERA INIT result=0");
+    app_process(0);
+    app_process(1);
+    TEST_ASSERT_EQUAL_UINT(1, app_capture_requests);
+    TEST_ASSERT_EQUAL_UINT(2, app_capture_polls);
+    TEST_ASSERT_EQUAL_UINT(2, app_diagnostic_polls);
+    TEST_ASSERT_TRUE(app_capture_order < app_diagnostic_order);
+    TEST_ASSERT_TRUE(app_diagnostic_order < app_buttons_order);
+    g_camera_debug.command = CAMERA_DEBUG_RELEASE;
+    g_camera_debug.command_result = VE_NOT_READY;
+    app_process(2);
+    expect_log("CAMERA CMD=2 result=2 state=2");
+    TEST_ASSERT_EQUAL_UINT(0, g_camera_debug.command);
+}
+
+static void test_camera_init_failure_is_nonfatal_and_diagnosed(void)
+{
+    app_capture_init_result = VE_IO_ERROR;
+    g_camera_debug.sensor_error = 3;
+    g_camera_debug.failed_register = 0x3008;
+    g_camera_debug.expected_register_value = 0x82;
+    g_camera_debug.observed_register_value = 0x42;
+    TEST_ASSERT_TRUE(app_init());
+    expect_log("CAMERA INIT result=4 sensor_error=3 reg=0x3008 expected=0x82 observed=0x42");
+    TEST_ASSERT_EQUAL_UINT(0, app_bars_calls);
+    TEST_ASSERT_EQUAL_UINT(0, g_camera_debug.command);
+    app_process(0);
+    TEST_ASSERT_EQUAL_UINT(0, app_capture_requests);
+    TEST_ASSERT_EQUAL_UINT16(90, app_angle);
+}
+
+static void test_camera_mode_failure_prevents_capture(void)
+{
+    app_bars_result = VE_IO_ERROR;
+    TEST_ASSERT_TRUE(app_init());
+#if CAMERA_DIAGNOSTIC_COLOR_BARS
+    expect_log("CAMERA INIT result=4");
+    TEST_ASSERT_EQUAL_UINT(0, g_camera_debug.command);
+    app_process(0);
+    TEST_ASSERT_EQUAL_UINT(0, app_capture_requests);
+#else
+    expect_log("CAMERA INIT result=0");
+    TEST_ASSERT_EQUAL_UINT(0, app_bars_calls);
+    TEST_ASSERT_EQUAL_UINT(CAMERA_DEBUG_CAPTURE, g_camera_debug.command);
+#endif
+}
+
+static void test_camera_terminal_reports_once_per_sequence(void)
+{
+    TEST_ASSERT_TRUE(app_init());
+    app_process(0);
+    app_log_clear();
+    app_process(1);
+    TEST_ASSERT_EQUAL_STRING("", app_log);
+    g_camera_debug.state = CAMERA_FRAME_READY;
+    g_camera_debug.result = VE_OK;
+    g_camera_debug.payload_bytes = CAMERA_FRAME_BYTES;
+    g_camera_debug.guard_before_ok = g_camera_debug.guard_after_ok = 1;
+    g_camera_debug.events = 3;
+    app_process(2);
+    expect_log("CAMERA DONE state=3 result=0 seq=1");
+    expect_log("bytes=153600");
+    expect_log("guards=1/1 events=3 remaining=0 dcmi=0 dma=0");
+    app_log_clear();
+    app_process(3);
+    TEST_ASSERT_EQUAL_STRING("", app_log);
+    g_camera_debug.sequence = 2;
+    g_camera_debug.state = CAMERA_FAILED;
+    g_camera_debug.result = VE_TIMEOUT;
+    app_process(4);
+    expect_log("CAMERA DONE state=4 result=5 seq=2");
+    app_log_clear();
+    app_process(5);
+    TEST_ASSERT_EQUAL_STRING("", app_log);
+    g_camera_debug.sequence = 3;
+    g_camera_debug.state = CAMERA_FRAME_READY;
+    g_camera_debug.result = VE_OK;
+    app_process(6);
+    expect_log("CAMERA DONE state=3 result=0 seq=3");
+    TEST_ASSERT_EQUAL_UINT(1, app_capture_requests);
+}
+
 int main(void)
 {
     UNITY_BEGIN();
@@ -548,5 +638,9 @@ int main(void)
     RUN_TEST(test_app_beam_thresholds_apply_only_under_calibrated_light);
     RUN_TEST(test_auto_shared_led_waits_for_a_clear_beam);
     RUN_TEST(test_auto_shared_led_rejects_override_and_turns_off_on_manual);
+    RUN_TEST(test_camera_boot_request_and_processing_order);
+    RUN_TEST(test_camera_init_failure_is_nonfatal_and_diagnosed);
+    RUN_TEST(test_camera_mode_failure_prevents_capture);
+    RUN_TEST(test_camera_terminal_reports_once_per_sequence);
     return UNITY_END();
 }

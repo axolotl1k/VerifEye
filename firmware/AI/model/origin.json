@@ -1,0 +1,12 @@
+{
+  "source_checkpoint": "D:\\STM32\\VerifEye-ML\\checkpoints\\shared_patterns_v1\\best.keras",
+  "source_sha256": "a8fca8231cc74adc7d74c7e71652b5fd3d4ae5a524de9742a3bd1f661725b8d7",
+  "source_weights_sha256": "07fcbc9d23f54576968e821b4d7bd0c88866f9402611a44764182ee6f168d1be",
+  "learned_weights_unchanged": true,
+  "retrained": false,
+  "calibration_count": 384,
+  "calibration_source": "Original training split only",
+  "new_32_used_for_training": false,
+  "new_32_used_for_calibration": false,
+  "new_32_used_for_selection": false
+}
