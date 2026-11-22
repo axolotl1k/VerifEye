@@ -40,7 +40,8 @@
 #endif
 
 #define W25Q64_EXPECTED_JEDEC_ID (0xEF4017U)
-#define BEAM_LIGHT_PERCENT 50U
+#define MANUAL_CALIBRATION_LIGHT_PERCENT 50U
+#define AUTO_LIGHT_PERCENT 100U
 #define BEAM_LIGHT_SETTLE_MS 100U
 
 static servo_t servo;
@@ -124,7 +125,7 @@ static bool set_calibration_light(uint8_t percent)
 {
     if (!backlight_set_percent(&backlight, percent)) { return false; }
     calibration_light = percent != 0U;
-    const bool calibrated = percent == BEAM_LIGHT_PERCENT;
+    const bool calibrated = percent == MANUAL_CALIBRATION_LIGHT_PERCENT;
     if (inspection.config.sensor_calibrated != calibrated) { select_beam_thresholds(calibrated); }
     return true;
 }
@@ -132,7 +133,7 @@ static bool set_calibration_light(uint8_t percent)
 static bool prepare_mode_switch(uint32_t now_ms)
 {
     const bool automatic = !inspection.automatic;
-    if (!backlight_set_percent(&backlight, automatic ? BEAM_LIGHT_PERCENT : 0U))
+    if (!backlight_set_percent(&backlight, automatic ? AUTO_LIGHT_PERCENT : 0U))
     {
         printf("[INSPECTION] error=ERR_LIGHT check=mode_switch\r\n");
         fflush(stdout);
@@ -148,7 +149,7 @@ static bool prepare_mode_switch(uint32_t now_ms)
 
 static bool inspection_light(uint16_t ambient, bool enabled)
 {
-    if (inspection.automatic) { return backlight_set_percent(&backlight, BEAM_LIGHT_PERCENT); }
+    if (inspection.automatic) { return backlight_set_percent(&backlight, AUTO_LIGHT_PERCENT); }
 
     uint8_t percent = 0U;
     if (enabled)

@@ -417,7 +417,7 @@ static void test_app_calibration_light_is_temporary(void)
     TEST_ASSERT_EQUAL_UINT8(25U, app_percent);
     app_button_edge(true, false, 16131U);
     app_process(16161U);
-    TEST_ASSERT_EQUAL_UINT8(50U, app_percent);
+    TEST_ASSERT_EQUAL_UINT8(100U, app_percent);
     submit_uart_command("light on");
     TEST_ASSERT_NOT_NULL(strstr(app_uart_output, "requires IDLE in MANUAL mode"));
 
@@ -439,6 +439,7 @@ static void test_app_beam_thresholds_apply_only_under_calibrated_light(void)
 
     app_adc_value = 2500U;
     submit_uart_command("light 50");
+    TEST_ASSERT_EQUAL_UINT8(50U, app_percent);
     submit_uart_command("status");
     TEST_ASSERT_NOT_NULL(strstr(app_uart_output, "beam=UNKNOWN"));
     app_adc_value = 2200U;
@@ -476,7 +477,7 @@ static void test_app_beam_thresholds_apply_only_under_calibrated_light(void)
     app_process(16164U);
     TEST_ASSERT_NOT_NULL(strstr(app_uart_output, "mode=AUTO"));
     TEST_ASSERT_NOT_NULL(strstr(app_uart_output, "beam=UNCALIBRATED"));
-    TEST_ASSERT_EQUAL_UINT8(50U, app_percent);
+    TEST_ASSERT_EQUAL_UINT8(100U, app_percent);
 }
 
 static void test_auto_shared_led_waits_for_a_clear_beam(void)
@@ -487,7 +488,7 @@ static void test_auto_shared_led_waits_for_a_clear_beam(void)
     app_process(40U);
     app_button_edge(true, false, 41U);
     app_process(71U);
-    TEST_ASSERT_EQUAL_UINT8(50U, app_percent);
+    TEST_ASSERT_EQUAL_UINT8(100U, app_percent);
     app_process(170U);
     TEST_ASSERT_NULL(strstr(app_log, "ERR_CAMERA_UNAVAILABLE"));
     app_process(171U);
@@ -499,7 +500,7 @@ static void test_auto_shared_led_waits_for_a_clear_beam(void)
     expect_log("state=FAULT mode=AUTO error=ERR_CAMERA_UNAVAILABLE");
     app_process(177U);
     TEST_ASSERT_EQUAL_UINT(1U, app_sort_writes);
-    TEST_ASSERT_EQUAL_UINT8(50U, app_percent);
+    TEST_ASSERT_EQUAL_UINT8(100U, app_percent);
     TEST_ASSERT_EQUAL_UINT16(90U, app_angle);
 }
 
@@ -511,12 +512,12 @@ static void test_auto_shared_led_rejects_override_and_turns_off_on_manual(void)
     app_process(16040U);
     app_button_edge(true, false, 16041U);
     app_process(16071U);
-    TEST_ASSERT_EQUAL_UINT8(50U, app_percent);
+    TEST_ASSERT_EQUAL_UINT8(100U, app_percent);
     strcpy(app_uart_line, "light off");
     app_uart_output[0] = '\0';
     app_process(16073U);
     TEST_ASSERT_NOT_NULL(strstr(app_uart_output, "requires IDLE in MANUAL"));
-    TEST_ASSERT_EQUAL_UINT8(50U, app_percent);
+    TEST_ASSERT_EQUAL_UINT8(100U, app_percent);
 
     app_button_edge(true, true, 16100U);
     app_process(16130U);
