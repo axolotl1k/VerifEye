@@ -41,8 +41,10 @@
 
 #define W25Q64_EXPECTED_JEDEC_ID (0xEF4017U)
 #define MANUAL_CALIBRATION_LIGHT_PERCENT 50U
-#define AUTO_LIGHT_PERCENT 100U
+#define INSPECTION_LIGHT_PERCENT 100U
+#define AUTO_CAPTURE_MIN_LIGHT_PERCENT 50U
 #define BEAM_LIGHT_SETTLE_MS 100U
+#define MANUAL_GATE_HOLD_MS 300U
 
 static servo_t servo;
 static photoresistor_t photoresistor;
@@ -61,10 +63,12 @@ static button_t trigger_button;
 static button_t mode_button;
 static storage_result_t storage_state;
 static inspection_t inspection;
-static uint32_t last_adc_ms, mode_pressed_ms, beam_light_started_ms;
+static uint32_t last_adc_ms, mode_pressed_ms, beam_light_started_ms, beam_light_restored_ms;
 static uint16_t sensor_raw;
 static bool sensor_sampled, sensor_ok, mode_stop;
-static bool calibration_light, beam_light_settling;
+static bool manual_inspection_light, beam_light_settling;
+static uint8_t manual_light_percent;
+static enum { AUTO_LIGHT_FIXED, AUTO_LIGHT_ADAPTIVE, AUTO_LIGHT_RESTORING } auto_light_state;
 
 static const inspection_config_t inspection_config = {
     .sensor_calibrated = false,
@@ -80,7 +84,8 @@ static const inspection_config_t inspection_config = {
     .reject_angle = 45U,
     .neutral_angle = 90U,
     .score_scale = 1000U,
-    .settle_ms = 10U,
+    .settle_ms = BEAM_LIGHT_SETTLE_MS,
+    .manual_gate_hold_ms = MANUAL_GATE_HOLD_MS,
 #if INFERENCE_LIVE && !defined(INSPECTION_SIMULATION)
     .capture_timeout_ms = 250U,
 #else
@@ -124,7 +129,7 @@ static void select_beam_thresholds(bool calibrated)
 static bool set_calibration_light(uint8_t percent)
 {
     if (!backlight_set_percent(&backlight, percent)) { return false; }
-    calibration_light = percent != 0U;
+    manual_light_percent = percent;
     const bool calibrated = percent == MANUAL_CALIBRATION_LIGHT_PERCENT;
     if (inspection.config.sensor_calibrated != calibrated) { select_beam_thresholds(calibrated); }
     return true;
@@ -133,31 +138,60 @@ static bool set_calibration_light(uint8_t percent)
 static bool prepare_mode_switch(uint32_t now_ms)
 {
     const bool automatic = !inspection.automatic;
-    if (!backlight_set_percent(&backlight, automatic ? AUTO_LIGHT_PERCENT : 0U))
+    if (!backlight_set_percent(&backlight, automatic ? INSPECTION_LIGHT_PERCENT : 0U))
     {
         printf("[INSPECTION] error=ERR_LIGHT check=mode_switch\r\n");
         fflush(stdout);
         return false;
     }
 
-    calibration_light = false;
+    manual_light_percent = 0U;
+    auto_light_state = AUTO_LIGHT_FIXED;
     select_beam_thresholds(false);
     beam_light_settling = automatic;
     beam_light_started_ms = now_ms;
     return true;
 }
 
-static bool inspection_light(uint16_t ambient, bool enabled)
+static bool auto_inspection_light(uint16_t ambient, bool enabled, uint32_t now_ms)
 {
-    if (inspection.automatic) { return backlight_set_percent(&backlight, AUTO_LIGHT_PERCENT); }
-
-    uint8_t percent = 0U;
     if (enabled)
     {
-        uint16_t darkness = inspection_config.blocked_when_low ? 4095U - ambient : ambient;
-        percent = (uint8_t)(25U + (50U * darkness) / 4095U);
+        const unsigned darkness = inspection.config.blocked_when_low ? 4095U - ambient : ambient;
+        const unsigned range = INSPECTION_LIGHT_PERCENT - AUTO_CAPTURE_MIN_LIGHT_PERCENT;
+        const uint8_t percent = (uint8_t)(AUTO_CAPTURE_MIN_LIGHT_PERCENT + range * darkness / 4095U);
+        if (!backlight_set_percent(&backlight, percent)) { return false; }
+        if (percent != INSPECTION_LIGHT_PERCENT) { auto_light_state = AUTO_LIGHT_ADAPTIVE; }
     }
-    return backlight_set_percent(&backlight, percent);
+    else if (auto_light_state == AUTO_LIGHT_ADAPTIVE)
+    {
+        if (!backlight_set_percent(&backlight, INSPECTION_LIGHT_PERCENT)) { return false; }
+        auto_light_state = AUTO_LIGHT_RESTORING;
+        beam_light_restored_ms = now_ms;
+    }
+    return true;
+}
+
+static bool inspection_light(uint16_t ambient, bool enabled, uint32_t now_ms)
+{
+    if (inspection.automatic) { return auto_inspection_light(ambient, enabled, now_ms); }
+    if (!enabled) { return true; }
+    if (!backlight_set_percent(&backlight, INSPECTION_LIGHT_PERCENT)) { return false; }
+    manual_inspection_light = true;
+    select_beam_thresholds(false);
+    return true;
+}
+
+static void restore_manual_light(void)
+{
+    manual_inspection_light = false;
+    const bool restored = backlight_set_percent(&backlight, manual_light_percent);
+    select_beam_thresholds(restored && manual_light_percent == MANUAL_CALIBRATION_LIGHT_PERCENT);
+    if (!restored)
+    {
+        printf("[INSPECTION] error=ERR_LIGHT check=manual_restore\r\n");
+        fflush(stdout);
+    }
 }
 
 static void inspection_led(inspection_led_t led)
@@ -427,8 +461,11 @@ bool app_init(void)
     const bool storage_ok = storage_state == STORAGE_OK;
     if (!storage_ok) { platform_leds_set(false, false, true); }
 
+    uint16_t startup_raw = 0U, startup_mv = 0U;
+    const bool adc_ok = photoresistor_read(&photoresistor, &startup_raw, &startup_mv) && startup_raw <= 4095U;
     const bool uart_ok = platform_uart_start();
     const bool servo_ok = platform_servo_start();
+    const bool bring_up_ok = camera_ok && flash_ok && storage_ok && adc_ok && uart_ok && servo_ok;
 
     printf("\r\n============================================================\r\n");
     printf("                 VerifEye - STARTUP SELF-TEST                \r\n");
@@ -439,14 +476,14 @@ bool app_init(void)
            flash_ok ? "OK" : "ERROR", (unsigned long)flash_id);
     printf(" LittleFS  | status=%s check=mount_and_directories\r\n",
            storage_result_text(storage_state));
+    printf(" Photo ADC | status=%-5s check=sample\r\n", adc_ok ? "OK" : "ERROR");
     printf(" USART2    | status=%-5s check=rx_start baud=115200\r\n",
            uart_ok ? "OK" : "ERROR");
     printf(" Servo     | status=%-5s check=pwm_start target_deg=90\r\n",
            servo_ok ? "OK" : "ERROR");
     printf("------------------------------------------------------------\r\n");
     printf(" Bring-up  | status=%s\r\n",
-           camera_ok && flash_ok && storage_ok && uart_ok && servo_ok
-               ? "OK" : "ERROR");
+           bring_up_ok ? "OK" : "ERROR");
     printf("============================================================\r\n\r\n");
 
     fflush(stdout);
@@ -456,7 +493,7 @@ bool app_init(void)
                    "STAT startup camera=%s flash=%s littlefs=%s servo=%s result=%s\r\n",
                    camera_ok ? "OK" : "ERROR", flash_ok ? "OK" : "ERROR",
                    storage_result_text(storage_state), servo_ok ? "OK" : "ERROR",
-                   camera_ok && flash_ok && storage_ok && uart_ok && servo_ok ? "OK" : "DEGRADED");
+                   bring_up_ok ? "OK" : "DEGRADED");
     const bool report_ok = platform_uart_log_write_bytes(startup, strlen(startup));
     if (!report_ok) {
         printf("[USART3 TX] status=ERROR check=startup_report\r\n");
@@ -495,8 +532,10 @@ bool app_init(void)
     const inspection_services_t *services = &inspection_services;
 #endif
 
-    calibration_light = false;
+    manual_light_percent = 0U;
+    manual_inspection_light = false;
     beam_light_settling = false;
+    auto_light_state = AUTO_LIGHT_FIXED;
     sensor_sampled = false;
     sensor_ok = false;
     sensor_raw = 0U;
@@ -523,6 +562,18 @@ void app_process(uint32_t now_ms)
     if (beam_light_settling && (uint32_t)(now_ms - beam_light_started_ms) >= BEAM_LIGHT_SETTLE_MS)
     {
         beam_light_settling = false;
+        select_beam_thresholds(true);
+    }
+    if (auto_light_state == AUTO_LIGHT_RESTORING &&
+        (uint32_t)(now_ms - beam_light_restored_ms) >= BEAM_LIGHT_SETTLE_MS)
+    {
+        auto_light_state = AUTO_LIGHT_FIXED;
+        sensor_sampled = false;
+    }
+    if (manual_inspection_light && inspection.state == INS_LIGHT_PREPARE &&
+        !inspection.config.sensor_calibrated &&
+        (uint32_t)(now_ms - inspection.entered_ms) >= inspection.config.settle_ms)
+    {
         select_beam_thresholds(true);
     }
     if (!sensor_sampled || (uint32_t)(now_ms - last_adc_ms) >= 2U)
@@ -557,15 +608,16 @@ void app_process(uint32_t now_ms)
     const bool mode_requested = mode_released && !mode_stop && !diagnostic_busy &&
                                 !console_snapshot_active() && inspection.state == INS_IDLE;
     const bool toggle_mode = mode_requested && sensor_ok && prepare_mode_switch(now_ms);
-    if (calibration_light && (trigger_pressed || mode_stop || !sensor_ok))
+    if (manual_light_percent != 0U && !manual_inspection_light && (mode_stop || !sensor_ok))
     {
         (void)set_calibration_light(0U);
     }
     const inspection_input_t input = {
         .sensor_ok = sensor_ok,
+        .beam_sample_paused = auto_light_state != AUTO_LIGHT_FIXED,
         .storage_ready = storage_state == STORAGE_OK && !platform_storage_read_only(),
         .console_busy = console_busy() || diagnostic_busy,
-        .trigger = trigger_pressed && !calibration_light,
+        .trigger = trigger_pressed,
         .acknowledge = trigger_pressed,
         .toggle_mode = toggle_mode,
         .stop = mode_button.stable && mode_stop,
@@ -576,6 +628,7 @@ void app_process(uint32_t now_ms)
     const inspection_error_t previous_error = inspection.error;
     const bool previous_mode = inspection.automatic;
     inspection_process(&inspection, &input, now_ms);
+    if (manual_inspection_light && inspection.state == INS_IDLE) { restore_manual_light(); }
     if (inspection.error != previous_error || inspection.automatic != previous_mode)
     {
         printf("[INSPECTION] state=%s mode=%s error=%s\r\n", inspection_state_name(inspection.state),

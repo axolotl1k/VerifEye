@@ -39,6 +39,10 @@ def main():
                         "firmware/Platform/Src/platform_buttons.c", "tests/test_button_exti.c"],
     }
     groups["app_bars"] = groups["app"]
+    groups["app_sim"] = [
+        source for source in groups["app"]
+        if source not in ("firmware/App/Src/inspection_services.c", "tests/test_app.c")
+    ] + ["firmware/TestSupport/inspection_simulation.c", "tests/test_manual_inspection.c"]
     groups["camera_service"] = [
         "firmware/App/Src/camera_service.c", "firmware/Devices/Src/ov5640.c",
         "tests/test_camera_service.c", "tests/support/camera_platform_fake.c",
@@ -65,6 +69,8 @@ def main():
                 extra += ["-include", "tests/support/app_stdio.h"]
             if group in ("app", "app_bars"):
                 extra += [f"-DCAMERA_DIAGNOSTIC_COLOR_BARS={int(group == 'app_bars')}"]
+            if group == "app_sim":
+                extra += ["-DINSPECTION_SIMULATION=1"]
             if group == "platform_camera":
                 extra += ["-Itests/support/camera_hal"]
             if group == "button_exti":

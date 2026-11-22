@@ -69,11 +69,11 @@ static void test_app_schedules_adc_and_uses_buttons_for_inspection(void)
     app_process(0U);
     app_log_clear();
 
-    TEST_ASSERT_EQUAL_UINT(1U, app_adc_reads);
-    app_process(1U);
-    TEST_ASSERT_EQUAL_UINT(1U, app_adc_reads);
-    app_process(2U);
     TEST_ASSERT_EQUAL_UINT(2U, app_adc_reads);
+    app_process(1U);
+    TEST_ASSERT_EQUAL_UINT(2U, app_adc_reads);
+    app_process(2U);
+    TEST_ASSERT_EQUAL_UINT(3U, app_adc_reads);
     app_process(2000U);
     TEST_ASSERT_EQUAL_UINT16(90U, app_angle);
     TEST_ASSERT_EQUAL_UINT8(0U, app_percent);
@@ -558,7 +558,7 @@ static void test_app_calibration_light_is_temporary(void)
     submit_uart_command("light on");
     app_button_edge(false, true, 16200U);
     app_process(16230U);
-    TEST_ASSERT_EQUAL_UINT8(0U, app_percent);
+    TEST_ASSERT_EQUAL_UINT8(25U, app_percent);
     submit_uart_command("status");
     TEST_ASSERT_NOT_NULL(strstr(app_uart_output, "error=ERR_CAMERA_UNAVAILABLE"));
 }

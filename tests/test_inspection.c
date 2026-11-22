@@ -16,9 +16,10 @@ static uint16_t angle;
 static bool borrowed, pending, illuminated, gate_ok, light_ok;
 static const uint8_t pixels[8] = {0};
 
-static bool light(uint16_t ambient, bool on)
+static bool light(uint16_t ambient, bool on, uint32_t now_ms)
 {
     (void)ambient;
+    (void)now_ms;
     illuminated = on;
     return light_ok;
 }
@@ -186,6 +187,34 @@ static void metrics_publish_only_after_the_record_is_saved(void)
     TEST_ASSERT_EQUAL_UINT32(1234U, fsm.metrics.cycle_ms);
 }
 
+static void manual_inspection_waits_for_beam_and_holds_the_gate(void)
+{
+    fsm.config.sensor_calibrated = false;
+    fsm.config.manual_gate_hold_ms = 300U;
+    manual_begin();
+    TEST_ASSERT_EQUAL(INS_LIGHT_PREPARE, fsm.state);
+    TEST_ASSERT_TRUE(illuminated);
+    tick(9U);
+    TEST_ASSERT_EQUAL_UINT(0U, requests);
+
+    fsm.config.sensor_calibrated = true;
+    tick(10U);
+    tick(11U);
+    tick(12U);
+    tick(13U);
+    tick(14U);
+    TEST_ASSERT_EQUAL(INS_WAIT_CLEAR, fsm.state);
+    TEST_ASSERT_EQUAL_UINT16(135U, angle);
+    TEST_ASSERT_EQUAL(INS_PASS, latest.outcome);
+
+    tick(312U);
+    TEST_ASSERT_EQUAL_UINT16(135U, angle);
+    tick(313U);
+    TEST_ASSERT_EQUAL(INS_IDLE, fsm.state);
+    TEST_ASSERT_EQUAL_UINT16(90U, angle);
+    TEST_ASSERT_EQUAL_UINT(1U, requests);
+}
+
 static void auto_hysteresis_and_delayed_pass(void)
 {
     input.toggle_mode = true;
@@ -338,6 +367,8 @@ static void absent_services_and_policy_do_not_actuate(void)
     setUp();
     fsm.config.sensor_calibrated = false;
     manual_begin();
+    TEST_ASSERT_EQUAL(INS_LIGHT_PREPARE, fsm.state);
+    tick(10U);
     TEST_ASSERT_EQUAL(INS_ERR_SENSOR_UNCALIBRATED, fsm.error);
     setUp();
     fsm.config.allowed_markers = 0U;
@@ -554,6 +585,7 @@ int main(void)
 {
     UNITY_BEGIN();
     RUN_TEST(metrics_publish_only_after_the_record_is_saved);
+    RUN_TEST(manual_inspection_waits_for_beam_and_holds_the_gate);
     RUN_TEST(auto_hysteresis_and_delayed_pass);
     RUN_TEST(reject_and_jam_recovery);
     RUN_TEST(stop_drains_pending_capture_even_after_timeout);

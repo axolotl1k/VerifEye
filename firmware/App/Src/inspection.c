@@ -15,10 +15,10 @@ static void enter(inspection_t *s, inspection_state_t state, uint32_t now)
     }
 }
 
-static bool light_off(inspection_t *s)
+static bool light_off(inspection_t *s, uint32_t now)
 {
     if (!s->light_on) { return true; }
-    if (!s->io->light(s->ambient, false)) { return false; }
+    if (!s->io->light(s->ambient, false, now)) { return false; }
     s->light_on = false;
     return true;
 }
@@ -30,7 +30,7 @@ static void fault(inspection_t *s, inspection_error_t error, uint32_t now)
     s->error_pending = true;
     s->gate_watch = false;
     s->io->indicate(INS_LED_FAULT);
-    (void)light_off(s);
+    (void)light_off(s, now);
     enter(s, INS_FAULT, now);
 }
 
@@ -82,13 +82,12 @@ static void start(inspection_t *s, const inspection_input_t *in, uint32_t now)
     s->armed = false;
     if (!s->services->camera_available) { fault(s, INS_ERR_CAMERA_UNAVAILABLE, now); }
     else if (!s->services->inference_available) { fault(s, INS_ERR_INFERENCE_UNAVAILABLE, now); }
-    else if (!s->beam_known) { fault(s, INS_ERR_SENSOR_UNCALIBRATED, now); }
     else if (!in->storage_ready) { fault(s, INS_ERR_STORAGE, now); }
     else if (s->config.allowed_markers == 0U) { fault(s, INS_ERR_POLICY, now); }
     else
     {
         s->light_on = true;
-        if (!s->io->light(s->ambient, true)) { fault(s, INS_ERR_LIGHT, now); return; }
+        if (!s->io->light(s->ambient, true, now)) { fault(s, INS_ERR_LIGHT, now); return; }
         s->io->indicate(INS_LED_BUSY);
         enter(s, INS_LIGHT_PREPARE, now);
     }
@@ -103,7 +102,7 @@ static void process_fault(inspection_t *s, const inspection_input_t *in, uint32_
         if (r != INS_BUSY && r != INS_NOT_READY) { s->request_pending = false; }
     }
     (void)release_frame(s);
-    bool lights_safe = light_off(s);
+    bool lights_safe = light_off(s, now);
     if (s->error_pending && !in->console_busy && in->storage_ready)
     {
         inspection_record_t event = s->record;
@@ -113,7 +112,8 @@ static void process_fault(inspection_t *s, const inspection_input_t *in, uint32_
         inspection_result_t r = s->io->store(&event, NULL);
         if (r != INS_BUSY) { s->error_pending = false; }
     }
-    if (in->acknowledge && !in->stop && in->sensor_ok && in->storage_ready && lights_safe &&
+    if (in->acknowledge && !in->stop && !in->beam_sample_paused &&
+        in->sensor_ok && in->storage_ready && lights_safe &&
         (!s->config.sensor_calibrated || (s->beam_known && !s->blocked)) &&
         !s->held && !s->request_pending && !s->error_pending)
     {
@@ -135,7 +135,7 @@ static void process_capture(inspection_t *s, uint32_t now)
         s->held = true;
         if (elapsed > s->config.capture_timeout_ms) { fault(s, INS_ERR_CAPTURE_TIMEOUT, now); }
         else if (!inspection_frame_valid(&s->frame, s->services->simulation)) { fault(s, INS_ERR_CAMERA, now); }
-        else if (!light_off(s)) { fault(s, INS_ERR_LIGHT, now); }
+        else if (!light_off(s, now)) { fault(s, INS_ERR_LIGHT, now); }
         else { enter(s, INS_INFER, now); }
     }
     else if (r != INS_BUSY && r != INS_NOT_READY)
@@ -177,7 +177,8 @@ bool inspection_init(inspection_t *s, const inspection_config_t *config,
          services->capture_request == NULL || services->frame_get == NULL || services->frame_release == NULL)) ||
         (services->inference_available && services->infer == NULL) ||
         config->score_scale == 0U || config->capture_timeout_ms == 0U || config->capture_timeout_ms > 1000U ||
-        config->settle_ms > 1000U || config->storage_timeout_ms == 0U || config->storage_timeout_ms > 60000U ||
+        config->settle_ms > 1000U || config->manual_gate_hold_ms >= JAM_LIMIT_MS ||
+        config->storage_timeout_ms == 0U || config->storage_timeout_ms > 60000U ||
         config->pass_angle < 45U || config->pass_angle > 135U ||
         config->reject_angle < 45U || config->reject_angle > 135U ||
         config->neutral_angle < 45U || config->neutral_angle > 135U ||
@@ -217,16 +218,17 @@ static void record_metrics(inspection_t *s)
 void inspection_process(inspection_t *s, const inspection_input_t *in, uint32_t now)
 {
     if (s->services->camera_process != NULL) { s->services->camera_process(); }
-    if (in->sensor_ok) { update_beam(s, in->sensor_raw); }
-    else
+    if (!in->sensor_ok)
     {
         s->beam_known = false;
         s->armed = false;
     }
+    else if (!in->beam_sample_paused) { update_beam(s, in->sensor_raw); }
 
     if (in->stop) { fault(s, INS_ERR_STOP, now); }
     else if (!in->sensor_ok) { fault(s, INS_ERR_SENSOR, now); }
-    else if (s->gate_watch && s->blocked && (uint32_t)(now - s->gate_ms) > JAM_LIMIT_MS)
+    else if (!in->beam_sample_paused && s->gate_watch && s->blocked &&
+             (uint32_t)(now - s->gate_ms) > JAM_LIMIT_MS)
     {
         fault(s, INS_ERR_CONVEYOR_JAM, now);
     }
@@ -237,7 +239,8 @@ void inspection_process(inspection_t *s, const inspection_input_t *in, uint32_t 
     {
     case INS_IDLE:
         if (in->toggle_mode) { s->automatic = !s->automatic; }
-        if (!in->console_busy && (s->automatic ? s->beam_known && s->blocked && s->armed : in->trigger))
+        if (!in->console_busy && !in->beam_sample_paused &&
+            (s->automatic ? s->beam_known && s->blocked && s->armed : in->trigger))
         {
             start(s, in, now);
         }
@@ -245,6 +248,11 @@ void inspection_process(inspection_t *s, const inspection_input_t *in, uint32_t 
     case INS_LIGHT_PREPARE:
         if ((uint32_t)(now - s->entered_ms) >= s->config.settle_ms)
         {
+            if (!s->beam_known)
+            {
+                fault(s, INS_ERR_SENSOR_UNCALIBRATED, now);
+                break;
+            }
             inspection_result_t r = s->services->capture_request();
             if (r == INS_OK)
             {
@@ -299,7 +307,8 @@ void inspection_process(inspection_t *s, const inspection_input_t *in, uint32_t 
         break;
     }
     case INS_WAIT_CLEAR:
-        if (s->beam_known && !s->blocked)
+        if (!in->beam_sample_paused && s->beam_known && !s->blocked &&
+            (s->automatic || (uint32_t)(now - s->gate_ms) >= s->config.manual_gate_hold_ms))
         {
             if (!s->io->gate(s->config.neutral_angle)) { fault(s, INS_ERR_SERVO, now); }
             else
