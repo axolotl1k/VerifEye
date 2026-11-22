@@ -36,6 +36,7 @@ static inspection_result_t get_frame(inspection_frame_t *frame)
     *frame = (inspection_frame_t){
         .pixels = ready.data, .bytes = ready.size_bytes, .sequence = ready.sequence,
         .captured_ms = (uint32_t)(ready.captured_at_us / 1000U),
+        .capture_us = g_camera_debug.capture_elapsed_us,
         .width = ready.width, .height = ready.height,
         .stride = ready.stride_bytes <= UINT16_MAX ? (uint16_t)ready.stride_bytes : 0U,
         .format = ready.format == VE_PIX_RGB565 ? INS_RGB565_LE : INS_PIXEL_UNSUPPORTED,
@@ -76,6 +77,7 @@ static inspection_result_t infer(const inspection_frame_t *frame, inspection_pre
 
     *prediction = (inspection_prediction_t){
         .frame_sequence = result.frame_sequence, .duration_us = result.total_us,
+        .preprocess_us = result.preprocess_us, .invoke_us = result.invoke_us,
         .score_scale = 1000U, .peak_score = result.peak_score_permille,
         .marker_class = result.class_id, .valid = result.class_id < INFERENCE_CLASSES,
         .model_used = true,

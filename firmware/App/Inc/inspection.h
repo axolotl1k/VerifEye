@@ -28,14 +28,14 @@ typedef enum { INS_RGB565_LE, INS_PIXEL_UNSUPPORTED } inspection_pixel_format_t;
 typedef struct {
     const uint8_t *pixels;
     size_t bytes;
-    uint32_t sequence, captured_ms;
+    uint32_t sequence, captured_ms, capture_us;
     uint16_t width, height, stride;
     inspection_pixel_format_t format;
     bool synthetic;
 } inspection_frame_t;
 
 typedef struct {
-    uint32_t frame_sequence, duration_us, score_scale;
+    uint32_t frame_sequence, duration_us, preprocess_us, invoke_us, score_scale;
     int32_t peak_score;
     uint8_t marker_class;
     bool valid, model_used;
@@ -64,7 +64,13 @@ typedef struct {
     bool (*gate)(uint16_t angle);
     inspection_result_t (*store)(const inspection_record_t *, const inspection_frame_t *);
     void (*indicate)(inspection_led_t);
+    uint32_t (*now_ms)(void);
 } inspection_io_t;
+
+typedef struct {
+    uint32_t sequence, capture_us, preprocess_us, inference_us, cycle_ms;
+    bool available, inference_timed;
+} inspection_metrics_t;
 
 typedef struct {
     bool sensor_calibrated, blocked_when_low;
@@ -88,6 +94,7 @@ typedef struct {
     inspection_error_t error;
     inspection_record_t record;
     inspection_frame_t frame;
+    inspection_metrics_t metrics;
     uint32_t entered_ms, gate_ms, completed;
     uint16_t ambient, sensor_raw;
     bool automatic, beam_known, blocked, armed, request_pending, held;

@@ -212,6 +212,9 @@ static const inspection_io_t inspection_io = {
     .gate = set_gate,
     .store = store_inspection,
     .indicate = inspection_led,
+#if INFERENCE_LIVE && !defined(INSPECTION_SIMULATION)
+    .now_ms = platform_camera_now_ms,
+#endif
 };
 
 #ifndef INSPECTION_SIMULATION

@@ -420,42 +420,75 @@ static void command_light(char *args)
     if (!set_calibration_light((uint8_t)percent)) { reply("light: IO_ERROR\r\n"); }
 }
 
-static void command_status(const char *command, char *args)
+static void command_status(const char *args)
 {
+    if (*args != '\0')
+    {
+        result("status", STORAGE_INVALID);
+        return;
+    }
+
     char line[STORAGE_PATH_CAPACITY + 240U];
-    if (strcmp(command, "status") == 0 && *args == '\0')
+    (void)snprintf(line, sizeof(line),
+                   "status: littlefs=%s mounted=%u read_only=%u cwd=%s\r\n"
+                   "inspection=%s mode=%s error=%s raw=%u beam=%s camera=%s inference=%s\r\n",
+                   storage_result_text(*storage_status), (unsigned)platform_storage_mounted(),
+                   (unsigned)platform_storage_read_only(), current_dir,
+                   inspection_state_name(inspection->state), inspection->automatic ? "AUTO" : "MANUAL",
+                   inspection_error_name(inspection->error), (unsigned)inspection->sensor_raw,
+                   !inspection->config.sensor_calibrated ? "UNCALIBRATED" :
+                   !inspection->beam_known ? "UNKNOWN" : inspection->blocked ? "BLOCKED" : "CLEAR",
+                   inspection->services->simulation ? "SIMULATED" :
+                       inspection->services->camera_available ? "READY" : "UNAVAILABLE",
+                   inspection->services->simulation ? "SIMULATED" :
+                       inspection->services->inference_available ? "READY" : "UNAVAILABLE");
+    reply(line);
+}
+
+static const char *metrics_status(void)
+{
+    if (inspection->services->simulation) { return "SIMULATED"; }
+    if (!inspection->services->camera_available || !inspection->services->inference_available)
     {
-        (void)snprintf(line, sizeof(line),
-                       "status: littlefs=%s mounted=%u read_only=%u cwd=%s\r\n"
-                       "inspection=%s mode=%s error=%s raw=%u beam=%s camera=%s inference=%s\r\n",
-                       storage_result_text(*storage_status), (unsigned)platform_storage_mounted(),
-                       (unsigned)platform_storage_read_only(), current_dir,
-                       inspection_state_name(inspection->state), inspection->automatic ? "AUTO" : "MANUAL",
-                       inspection_error_name(inspection->error), (unsigned)inspection->sensor_raw,
-                       !inspection->config.sensor_calibrated ? "UNCALIBRATED" :
-                       !inspection->beam_known ? "UNKNOWN" : inspection->blocked ? "BLOCKED" : "CLEAR",
-                       inspection->services->simulation ? "SIMULATED" :
-                           inspection->services->camera_available ? "READY" : "UNAVAILABLE",
-                       inspection->services->simulation ? "SIMULATED" :
-                           inspection->services->inference_available ? "READY" : "UNAVAILABLE");
+        return "UNAVAILABLE";
     }
-    else if (strcmp(command, "stats") == 0 && *args == '\0')
+    return inspection->metrics.available ? "OK" : "EMPTY";
+}
+
+static void command_stats(char *args)
+{
+    if (*args != '\0')
     {
-        platform_uart_stats_t counters = platform_uart_get_stats();
-        (void)snprintf(line, sizeof(line), "stats: rx_overflow=%" PRIu32 " rx_dropped=%" PRIu32
-                       " rx_errors=%" PRIu32 " inspection_metrics=UNAVAILABLE\r\n",
-                       counters.overflow_lines, counters.dropped_lines, counters.rx_errors);
-    }
-    else
-    {
-        if (strcmp(command, "stats") != 0 || strcmp(take_word(&args), "reset") != 0 || *args != '\0')
+        if (strcmp(take_word(&args), "reset") != 0 || *args != '\0')
         {
-            result(command, STORAGE_INVALID);
+            result("stats", STORAGE_INVALID);
             return;
         }
         platform_uart_reset_stats();
+        inspection->metrics = (inspection_metrics_t){0};
         return;
     }
+
+    char line[144];
+    const platform_uart_stats_t counters = platform_uart_get_stats();
+    (void)snprintf(line, sizeof(line), "stats: rx_overflow=%" PRIu32 " rx_dropped=%" PRIu32
+                   " rx_errors=%" PRIu32 " inspection_metrics=%s\r\n",
+                   counters.overflow_lines, counters.dropped_lines, counters.rx_errors,
+                   metrics_status());
+    reply(line);
+
+    const inspection_metrics_t *metrics = &inspection->metrics;
+    if (!metrics->available) { return; }
+    char preprocess[11] = "NA";
+    char inference[11] = "NA";
+    if (metrics->inference_timed)
+    {
+        (void)snprintf(preprocess, sizeof(preprocess), "%" PRIu32, metrics->preprocess_us);
+        (void)snprintf(inference, sizeof(inference), "%" PRIu32, metrics->inference_us);
+    }
+    (void)snprintf(line, sizeof(line), "inspection_metrics: seq=%" PRIu32 " capture_us=%" PRIu32
+                   " preprocess_us=%s inference_us=%s cycle_ms=%" PRIu32 "\r\n",
+                   metrics->sequence, metrics->capture_us, preprocess, inference, metrics->cycle_ms);
     reply(line);
 }
 
@@ -572,7 +605,8 @@ static void dispatch(char *line)
     else if (strcmp(command, "gate") == 0) { command_gate(args); }
     else if (strcmp(command, "light") == 0) { command_light(args); }
     else if (strcmp(command, "snap") == 0) { command_snap(args); }
-    else if (strcmp(command, "status") == 0 || strcmp(command, "stats") == 0) { command_status(command, args); }
+    else if (strcmp(command, "status") == 0) { command_status(args); }
+    else if (strcmp(command, "stats") == 0) { command_stats(args); }
     else if (strcmp(command, "storage") == 0 && strcmp(args, "test") == 0)
     {
         result("storage test /logs/check.txt", storage_write_check());

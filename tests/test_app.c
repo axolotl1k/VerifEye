@@ -457,6 +457,45 @@ static void test_snap_rejects_busy_camera_and_releases_invalid_frame(void)
     TEST_ASSERT_EQUAL_UINT(1U, snap_releases);
 }
 
+static void test_stats_reports_and_resets_inspection_metrics(void)
+{
+    static const inspection_services_t services = {
+        .camera_available = true, .inference_available = true,
+    };
+    storage_result_t storage = STORAGE_OK;
+    inspection_t machine = {
+        .services = &services,
+        .metrics = {.sequence = 3U, .capture_us = 140000U, .preprocess_us = 29000U,
+                    .inference_us = 867000U, .cycle_ms = 1120U,
+                    .available = true, .inference_timed = true},
+    };
+    console_init(&storage, &machine, NULL, NULL, NULL);
+    app_uart_output[0] = '\0';
+    strcpy(app_uart_line, "stats");
+    console_process();
+    TEST_ASSERT_NOT_NULL(strstr(app_uart_output, "inspection_metrics=OK"));
+    TEST_ASSERT_NOT_NULL(strstr(app_uart_output,
+        "seq=3 capture_us=140000 preprocess_us=29000 inference_us=867000 cycle_ms=1120"));
+
+    machine.metrics.inference_timed = false;
+    app_uart_output[0] = '\0';
+    strcpy(app_uart_line, "stats");
+    console_process();
+    TEST_ASSERT_NOT_NULL(strstr(app_uart_output, "preprocess_us=NA inference_us=NA"));
+
+    app_uart_output[0] = '\0';
+    strcpy(app_uart_line, "stats reset");
+    console_process();
+    TEST_ASSERT_FALSE(machine.metrics.available);
+    TEST_ASSERT_EQUAL_UINT32(0U, machine.metrics.sequence);
+
+    app_uart_output[0] = '\0';
+    strcpy(app_uart_line, "stats");
+    console_process();
+    TEST_ASSERT_NOT_NULL(strstr(app_uart_output, "inspection_metrics=EMPTY"));
+    TEST_ASSERT_NULL(strstr(app_uart_output, "capture_us="));
+}
+
 static void test_app_console_prompt_after_enter_and_file_end(void)
 {
     TEST_ASSERT_TRUE(app_init());
@@ -730,6 +769,7 @@ int main(void)
     RUN_TEST(test_app_console_controller_commands);
     RUN_TEST(test_snap_prints_preview_before_releasing_frame);
     RUN_TEST(test_snap_rejects_busy_camera_and_releases_invalid_frame);
+    RUN_TEST(test_stats_reports_and_resets_inspection_metrics);
     RUN_TEST(test_app_console_prompt_after_enter_and_file_end);
     RUN_TEST(test_app_calibration_light_is_temporary);
     RUN_TEST(test_app_beam_thresholds_apply_only_under_calibrated_light);

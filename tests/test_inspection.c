@@ -152,6 +152,40 @@ static void to_log(void)
     TEST_ASSERT_EQUAL(INS_LOG, fsm.state);
 }
 
+static uint32_t completed_clock(void) { return 1234U; }
+
+static void metrics_publish_only_after_the_record_is_saved(void)
+{
+    inspection_io_t timed_io = io;
+    timed_io.now_ms = completed_clock;
+    services.simulation = false;
+    services.state_changed = NULL;
+    services.inference_finished = NULL;
+    next_frame.synthetic = false;
+    next_frame.capture_us = 156000U;
+    prediction.model_used = true;
+    prediction.duration_us = 898000U;
+    prediction.preprocess_us = 29000U;
+    prediction.invoke_us = 869000U;
+    TEST_ASSERT_TRUE(inspection_init(&fsm, &config, &services, &timed_io));
+
+    to_log();
+    TEST_ASSERT_FALSE(fsm.metrics.available);
+    store_result = INS_BUSY;
+    tick(14U);
+    TEST_ASSERT_FALSE(fsm.metrics.available);
+
+    store_result = INS_OK;
+    tick(15U);
+    TEST_ASSERT_TRUE(fsm.metrics.available);
+    TEST_ASSERT_TRUE(fsm.metrics.inference_timed);
+    TEST_ASSERT_EQUAL_UINT32(1U, fsm.metrics.sequence);
+    TEST_ASSERT_EQUAL_UINT32(156000U, fsm.metrics.capture_us);
+    TEST_ASSERT_EQUAL_UINT32(29000U, fsm.metrics.preprocess_us);
+    TEST_ASSERT_EQUAL_UINT32(869000U, fsm.metrics.inference_us);
+    TEST_ASSERT_EQUAL_UINT32(1234U, fsm.metrics.cycle_ms);
+}
+
 static void auto_hysteresis_and_delayed_pass(void)
 {
     input.toggle_mode = true;
@@ -519,6 +553,7 @@ static void active_inspection_faults_if_storage_is_lost(void)
 int main(void)
 {
     UNITY_BEGIN();
+    RUN_TEST(metrics_publish_only_after_the_record_is_saved);
     RUN_TEST(auto_hysteresis_and_delayed_pass);
     RUN_TEST(reject_and_jam_recovery);
     RUN_TEST(stop_drains_pending_capture_even_after_timeout);

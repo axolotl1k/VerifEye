@@ -198,6 +198,22 @@ bool inspection_init(inspection_t *s, const inspection_config_t *config,
     return true;
 }
 
+static void record_metrics(inspection_t *s)
+{
+    if (s->services->simulation || s->io->now_ms == NULL) { return; }
+
+    const inspection_prediction_t *prediction = &s->record.prediction;
+    s->metrics = (inspection_metrics_t){
+        .sequence = s->record.sequence,
+        .capture_us = s->frame.capture_us,
+        .preprocess_us = prediction->preprocess_us,
+        .inference_us = prediction->invoke_us,
+        .cycle_ms = s->io->now_ms() - s->record.trigger_ms,
+        .available = true,
+        .inference_timed = prediction->duration_us != 0U,
+    };
+}
+
 void inspection_process(inspection_t *s, const inspection_input_t *in, uint32_t now)
 {
     if (s->services->camera_process != NULL) { s->services->camera_process(); }
@@ -272,6 +288,7 @@ void inspection_process(inspection_t *s, const inspection_input_t *in, uint32_t 
             else
             {
                 ++s->completed;
+                record_metrics(s);
                 enter(s, INS_WAIT_CLEAR, now);
             }
         }
