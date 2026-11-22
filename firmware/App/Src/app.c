@@ -254,7 +254,7 @@ static void model_check_error(const char *stage, ve_result_t status)
 static void model_check_process(uint32_t now_ms)
 {
     if (platform_monitor_take_infer()) {
-        if (model_check == MODEL_CHECK_IDLE && !inspection.automatic &&
+        if (model_check == MODEL_CHECK_IDLE && !inspection.automatic && !console_snapshot_active() &&
             inspection.state == INS_IDLE && inspection_quiescent(&inspection))
             model_check = MODEL_CHECK_WAIT_SENSOR;
         else
@@ -262,6 +262,11 @@ static void model_check_process(uint32_t now_ms)
     }
 
     if (model_check == MODEL_CHECK_WAIT_SENSOR) {
+        if (console_snapshot_active()) {
+            model_check_error("request", VE_BUSY);
+            model_check = MODEL_CHECK_IDLE;
+            return;
+        }
         if ((uint32_t)(now_ms - camera_initialized_ms) < 500U) return; /* Sensor auto exposure. */
         const ve_result_t started = g_camera_debug.color_bars != 0U
             ? VE_UNSUPPORTED : camera_capture_request();
@@ -308,7 +313,7 @@ static void camera_diagnostic_poll(void)
     uint32_t camera_command = g_camera_debug.command;
 #if INFERENCE_LIVE
     if (camera_command != 0U && (inspection.automatic || model_check != MODEL_CHECK_IDLE ||
-        inspection.state != INS_IDLE || !inspection_quiescent(&inspection)))
+        inspection.state != INS_IDLE || !inspection_quiescent(&inspection) || console_snapshot_active()))
     {
         g_camera_debug.command = 0U;
         g_camera_debug.command_result = VE_BUSY;
@@ -546,7 +551,8 @@ void app_process(uint32_t now_ms)
     const bool diagnostic_busy = false;
 #endif
     const bool mode_released = mode_was_pressed && !mode_button.stable;
-    const bool mode_requested = mode_released && !mode_stop && !diagnostic_busy && inspection.state == INS_IDLE;
+    const bool mode_requested = mode_released && !mode_stop && !diagnostic_busy &&
+                                !console_snapshot_active() && inspection.state == INS_IDLE;
     const bool toggle_mode = mode_requested && sensor_ok && prepare_mode_switch(now_ms);
     if (calibration_light && (trigger_pressed || mode_stop || !sensor_ok))
     {

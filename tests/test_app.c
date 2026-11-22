@@ -1,5 +1,6 @@
 #include "unity.h"
 #include "app.h"
+#include "console.h"
 #include "app_fakes.h"
 #include <string.h>
 void setUp(void) { app_fakes_reset(); }
@@ -363,6 +364,99 @@ static void test_app_console_controller_commands(void)
     TEST_ASSERT_EQUAL_STRING("gate: FAULT\r\nverifeye:/$ ", app_uart_output);
 }
 
+static inspection_result_t snap_request_result, snap_frame_result;
+static unsigned snap_requests, snap_releases;
+static uint16_t snap_stride;
+
+static inspection_result_t fake_snap_request(void)
+{
+    ++snap_requests;
+    return snap_request_result;
+}
+
+static inspection_result_t fake_snap_get(inspection_frame_t *frame)
+{
+    static const uint8_t pixels[] = {0, 0, 255, 255, 0, 0, 255, 255};
+    if (snap_frame_result != INS_OK) { return snap_frame_result; }
+    *frame = (inspection_frame_t){
+        .pixels = pixels, .bytes = sizeof(pixels), .sequence = 12U,
+        .width = 2U, .height = 2U, .stride = snap_stride, .format = INS_RGB565_LE,
+    };
+    return INS_OK;
+}
+
+static inspection_result_t fake_snap_release(uint32_t sequence)
+{
+    TEST_ASSERT_EQUAL_UINT32(12U, sequence);
+    ++snap_releases;
+    return INS_OK;
+}
+
+static void init_snap_console(inspection_t *machine)
+{
+    static storage_result_t storage = STORAGE_OK;
+    static const inspection_services_t services = {
+        .camera_available = true, .capture_request = fake_snap_request,
+        .frame_get = fake_snap_get, .frame_release = fake_snap_release,
+    };
+    *machine = (inspection_t){.services = &services};
+    snap_request_result = INS_OK;
+    snap_frame_result = INS_NOT_READY;
+    snap_requests = 0U;
+    snap_releases = 0U;
+    snap_stride = 4U;
+    console_init(&storage, machine, NULL, NULL, NULL);
+    app_uart_output[0] = '\0';
+}
+
+static void run_snap_command(void)
+{
+    strcpy(app_uart_line, "snap");
+    console_process();
+}
+
+static void test_snap_prints_preview_before_releasing_frame(void)
+{
+    inspection_t machine;
+    init_snap_console(&machine);
+    run_snap_command();
+    TEST_ASSERT_TRUE(console_snapshot_active());
+    TEST_ASSERT_EQUAL_UINT(1U, snap_requests);
+    console_process();
+    TEST_ASSERT_EQUAL_STRING("", app_uart_output);
+
+    snap_frame_result = INS_OK;
+    console_process();
+    TEST_ASSERT_EQUAL_STRING("snap: 2 x 2 RGB565\r\n", app_uart_output);
+    TEST_ASSERT_EQUAL_UINT(0U, snap_releases);
+
+    console_process();
+    TEST_ASSERT_EQUAL_STRING("snap: 2 x 2 RGB565\r\n @\r\nverifeye:/$ ", app_uart_output);
+    TEST_ASSERT_FALSE(console_snapshot_active());
+    TEST_ASSERT_EQUAL_UINT(1U, snap_releases);
+}
+
+static void test_snap_rejects_busy_camera_and_releases_invalid_frame(void)
+{
+    inspection_t machine;
+    init_snap_console(&machine);
+    snap_request_result = INS_BUSY;
+    run_snap_command();
+    TEST_ASSERT_EQUAL_STRING("snap: BUSY\r\nverifeye:/$ ", app_uart_output);
+    TEST_ASSERT_FALSE(console_snapshot_active());
+    TEST_ASSERT_EQUAL_UINT(0U, snap_releases);
+
+    app_uart_output[0] = '\0';
+    snap_request_result = INS_OK;
+    snap_frame_result = INS_OK;
+    snap_stride = 1U;
+    run_snap_command();
+    console_process();
+    TEST_ASSERT_EQUAL_STRING("snap: INVALID_FRAME\r\nverifeye:/$ ", app_uart_output);
+    TEST_ASSERT_FALSE(console_snapshot_active());
+    TEST_ASSERT_EQUAL_UINT(1U, snap_releases);
+}
+
 static void test_app_console_prompt_after_enter_and_file_end(void)
 {
     TEST_ASSERT_TRUE(app_init());
@@ -634,6 +728,8 @@ int main(void)
     RUN_TEST(test_app_lists_directories_over_cli);
     RUN_TEST(test_app_console_navigation_and_mutations);
     RUN_TEST(test_app_console_controller_commands);
+    RUN_TEST(test_snap_prints_preview_before_releasing_frame);
+    RUN_TEST(test_snap_rejects_busy_camera_and_releases_invalid_frame);
     RUN_TEST(test_app_console_prompt_after_enter_and_file_end);
     RUN_TEST(test_app_calibration_light_is_temporary);
     RUN_TEST(test_app_beam_thresholds_apply_only_under_calibrated_light);

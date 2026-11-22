@@ -65,13 +65,12 @@ static void update_beam(inspection_t *s, uint16_t raw)
     }
 }
 
-static bool frame_valid(const inspection_t *s)
+bool inspection_frame_valid(const inspection_frame_t *frame, bool synthetic)
 {
-    const inspection_frame_t *frame = &s->frame;
     return frame->pixels != NULL && frame->width != 0U && frame->height != 0U &&
            frame->stride >= 2U * frame->width && frame->bytes <= 153600U &&
            frame->bytes == (size_t)frame->height * frame->stride &&
-           frame->format == INS_RGB565_LE && frame->synthetic == s->services->simulation;
+           frame->format == INS_RGB565_LE && frame->synthetic == synthetic;
 }
 
 static void start(inspection_t *s, const inspection_input_t *in, uint32_t now)
@@ -135,7 +134,7 @@ static void process_capture(inspection_t *s, uint32_t now)
         s->request_pending = false;
         s->held = true;
         if (elapsed > s->config.capture_timeout_ms) { fault(s, INS_ERR_CAPTURE_TIMEOUT, now); }
-        else if (!frame_valid(s)) { fault(s, INS_ERR_CAMERA, now); }
+        else if (!inspection_frame_valid(&s->frame, s->services->simulation)) { fault(s, INS_ERR_CAMERA, now); }
         else if (!light_off(s)) { fault(s, INS_ERR_LIGHT, now); }
         else { enter(s, INS_INFER, now); }
     }

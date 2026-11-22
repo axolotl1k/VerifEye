@@ -8,7 +8,9 @@
 typedef enum {
     STREAM_NONE,
     STREAM_FILE,
-    STREAM_DIRECTORY
+    STREAM_DIRECTORY,
+    STREAM_SNAPSHOT_WAIT,
+    STREAM_SNAPSHOT_PREVIEW
 } stream_t;
 
 static storage_result_t *storage_status;
@@ -21,6 +23,10 @@ static stream_t stream;
 static bool listed_entry;
 static bool file_at_line_start;
 static bool format_pending;
+static inspection_frame_t snapshot;
+static unsigned snapshot_columns, snapshot_rows, snapshot_row;
+
+enum { SNAPSHOT_MAX_COLUMNS = 40, SNAPSHOT_MAX_ROWS = 20 };
 
 static void report_transmit_failure(const char *check)
 {
@@ -167,6 +173,80 @@ static void stream_directory(void)
     if (status != STORAGE_OK) { result("ls", status); }
 }
 
+static void finish_snapshot(const char *error)
+{
+    const inspection_result_t released = inspection->services->frame_release(snapshot.sequence);
+    stream = STREAM_NONE;
+    if (released != INS_OK) { reply("snap: RELEASE_ERROR\r\n"); }
+    else if (error != NULL) { reply(error); }
+}
+
+static void start_snapshot_preview(void)
+{
+    inspection_result_t status = inspection->services->frame_get(&snapshot);
+    if (status == INS_BUSY || status == INS_NOT_READY) { return; }
+    if (status != INS_OK)
+    {
+        stream = STREAM_NONE;
+        reply(status == INS_TIMEOUT ? "snap: TIMEOUT\r\n" : "snap: CAPTURE_ERROR\r\n");
+        return;
+    }
+    if (!inspection_frame_valid(&snapshot, inspection->services->simulation))
+    {
+        finish_snapshot("snap: INVALID_FRAME\r\n");
+        return;
+    }
+
+    snapshot_columns = snapshot.width < SNAPSHOT_MAX_COLUMNS ? snapshot.width : SNAPSHOT_MAX_COLUMNS;
+    const unsigned rows = ((unsigned)snapshot.height * snapshot_columns + snapshot.width) /
+                          (2U * snapshot.width);
+    snapshot_rows = rows > SNAPSHOT_MAX_ROWS ? SNAPSHOT_MAX_ROWS : rows;
+    if (snapshot_rows == 0U) { snapshot_rows = 1U; }
+    snapshot_row = 0U;
+
+    char header[48];
+    (void)snprintf(header, sizeof(header), "snap: %u x %u RGB565%s\r\n",
+                   (unsigned)snapshot.width, (unsigned)snapshot.height,
+                   snapshot.synthetic ? " SIMULATED" : "");
+    if (!platform_uart_write(header))
+    {
+        report_transmit_failure("snap_header");
+        finish_snapshot(NULL);
+        return;
+    }
+    stream = STREAM_SNAPSHOT_PREVIEW;
+}
+
+static char snapshot_character(const uint8_t *pixel)
+{
+    static const char levels[] = " .:-=+*#%@";
+    const unsigned rgb565 = pixel[0] | ((unsigned)pixel[1] << 8);
+    const unsigned red = ((rgb565 >> 11) * 255U) / 31U;
+    const unsigned green = (((rgb565 >> 5) & 63U) * 255U) / 63U;
+    const unsigned blue = ((rgb565 & 31U) * 255U) / 31U;
+    const unsigned luminance = 77U * red + 150U * green + 29U * blue;
+    return levels[(luminance * (sizeof(levels) - 2U)) / (256U * 255U)];
+}
+
+static void stream_snapshot_row(void)
+{
+    char line[SNAPSHOT_MAX_COLUMNS + 3U];
+    const unsigned y = ((2U * snapshot_row + 1U) * snapshot.height) / (2U * snapshot_rows);
+    const uint8_t *pixels = snapshot.pixels + (size_t)y * snapshot.stride;
+    for (unsigned column = 0; column < snapshot_columns; ++column)
+    {
+        const unsigned x = ((2U * column + 1U) * snapshot.width) / (2U * snapshot_columns);
+        line[column] = snapshot_character(pixels + 2U * x);
+    }
+    memcpy(line + snapshot_columns, "\r\n", 3U);
+    if (!platform_uart_write(line))
+    {
+        report_transmit_failure("snap_preview");
+        finish_snapshot(NULL);
+    }
+    else if (++snapshot_row == snapshot_rows) { finish_snapshot(NULL); }
+}
+
 static bool internal_path(const char *path)
 {
     return strcmp(path, "/defects/.pending") == 0 ||
@@ -296,6 +376,25 @@ static void command_gate(char *args)
     else if (*storage_status != STORAGE_OK || inspection->state == INS_FAULT) { reply("gate: FAULT\r\n"); }
     else if (inspection->beam_known && inspection->blocked) { reply("gate: BUSY\r\n"); }
     else if (!set_gate((uint16_t)angle)) { reply("gate: IO_ERROR\r\n"); }
+}
+
+static void command_snap(const char *args)
+{
+    if (*args != '\0') { reply("Usage: snap\r\n"); }
+    else if (inspection->state == INS_FAULT) { reply("snap: FAULT\r\n"); }
+    else if (inspection->automatic) { reply("snap: requires MANUAL\r\n"); }
+    else if (!inspection->services->camera_available) { reply("snap: UNAVAILABLE\r\n"); }
+    else
+    {
+        switch (inspection->services->capture_request())
+        {
+        case INS_OK: stream = STREAM_SNAPSHOT_WAIT; break;
+        case INS_BUSY: reply("snap: BUSY\r\n"); break;
+        case INS_NOT_READY: reply("snap: NOT_READY\r\n"); break;
+        case INS_UNAVAILABLE: reply("snap: UNAVAILABLE\r\n"); break;
+        default: reply("snap: CAPTURE_ERROR\r\n"); break;
+        }
+    }
 }
 
 static void command_light(char *args)
@@ -472,7 +571,7 @@ static void dispatch(char *line)
     else if (strcmp(command, "marker") == 0 && has_real_inference()) { command_marker(args); }
     else if (strcmp(command, "gate") == 0) { command_gate(args); }
     else if (strcmp(command, "light") == 0) { command_light(args); }
-    else if (strcmp(command, "snap") == 0 && *args == '\0') { reply("snap: UNAVAILABLE\r\n"); }
+    else if (strcmp(command, "snap") == 0) { command_snap(args); }
     else if (strcmp(command, "status") == 0 || strcmp(command, "stats") == 0) { command_status(command, args); }
     else if (strcmp(command, "storage") == 0 && strcmp(args, "test") == 0)
     {
@@ -500,10 +599,17 @@ bool console_busy(void)
     return stream != STREAM_NONE;
 }
 
+bool console_snapshot_active(void)
+{
+    return stream == STREAM_SNAPSHOT_WAIT || stream == STREAM_SNAPSHOT_PREVIEW;
+}
+
 void console_process(void)
 {
     if (stream == STREAM_FILE) { stream_file(); }
     else if (stream == STREAM_DIRECTORY) { stream_directory(); }
+    else if (stream == STREAM_SNAPSHOT_WAIT) { start_snapshot_preview(); }
+    else if (stream == STREAM_SNAPSHOT_PREVIEW) { stream_snapshot_row(); }
     else
     {
         char line[PLATFORM_UART_LINE_CAPACITY];

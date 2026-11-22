@@ -99,6 +99,7 @@ bool inspection_init(inspection_t *, const inspection_config_t *,
 void inspection_process(inspection_t *, const inspection_input_t *, uint32_t now_ms);
 bool inspection_active(const inspection_t *);
 bool inspection_quiescent(const inspection_t *);
+bool inspection_frame_valid(const inspection_frame_t *frame, bool synthetic);
 const char *inspection_state_name(inspection_state_t);
 const char *inspection_error_name(inspection_error_t);
 
