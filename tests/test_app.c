@@ -61,6 +61,16 @@ static void test_app_reports_device_errors_without_stopping_other_checks(void)
     }
 }
 
+static void test_app_reports_failed_adc_read_at_startup(void)
+{
+    app_photo_ok = false;
+    TEST_ASSERT_TRUE(app_init());
+    expect_log("Photo ADC | status=ERROR");
+    expect_log("Bring-up  | status=ERROR");
+    expect_log("result=DEGRADED");
+    TEST_ASSERT_EQUAL_STRING("verifeye:/$ ", app_uart_output);
+}
+
 static void test_app_schedules_adc_and_uses_buttons_for_inspection(void)
 {
     TEST_ASSERT_TRUE(app_init());
@@ -756,6 +766,7 @@ int main(void)
     RUN_TEST(test_app_initializes_and_reports_verified_checks);
     RUN_TEST(test_app_rejects_failed_initialization);
     RUN_TEST(test_app_reports_device_errors_without_stopping_other_checks);
+    RUN_TEST(test_app_reports_failed_adc_read_at_startup);
     RUN_TEST(test_app_schedules_adc_and_uses_buttons_for_inspection);
     RUN_TEST(test_app_keeps_uart_alive_on_mount_failure_and_reports_degraded);
     RUN_TEST(test_app_rejects_failed_uart_startup_report);

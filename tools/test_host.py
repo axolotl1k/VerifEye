@@ -42,7 +42,7 @@ def main():
     groups["app_sim"] = [
         source for source in groups["app"]
         if source not in ("firmware/App/Src/inspection_services.c", "tests/test_app.c")
-    ] + ["firmware/TestSupport/inspection_simulation.c", "tests/test_manual_inspection.c"]
+    ] + ["firmware/TestSupport/inspection_simulation.c", "tests/test_inspection_modes.c"]
     groups["camera_service"] = [
         "firmware/App/Src/camera_service.c", "firmware/Devices/Src/ov5640.c",
         "tests/test_camera_service.c", "tests/support/camera_platform_fake.c",
