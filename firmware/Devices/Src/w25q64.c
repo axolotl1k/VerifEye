@@ -147,6 +147,11 @@ bool w25q64_read_id(w25q64_t *dev, uint32_t *id)
     return true;
 }
 
+bool w25q64_sync(w25q64_t *dev)
+{
+    return device_valid(dev) && wait_ready(dev, READY_TIMEOUT_MS);
+}
+
 bool w25q64_erase_sector(w25q64_t *dev, uint32_t address)
 {
     if (!device_valid(dev) ||

@@ -31,6 +31,7 @@
 /* USER CODE BEGIN Includes */
 
 #include "app.h"
+#include "platform_uart.h"
 #include <stdio.h>
 
 /* USER CODE END Includes */
@@ -131,7 +132,6 @@ int main(void)
     while (1)
     {
         app_process(HAL_GetTick());
-        HAL_Delay(5);
     /* USER CODE END WHILE */
 
     /* USER CODE BEGIN 3 */
@@ -197,12 +197,7 @@ void SystemClock_Config(void)
 int _write(int file, char* data, int len)
 {
     (void)file;
-    if (HAL_UART_Transmit(&huart3, (uint8_t*)data, (uint16_t)len,
-                          HAL_MAX_DELAY) != HAL_OK)
-    {
-        return -1;
-    }
-    return len;
+    return len >= 0 && platform_uart_log_write_bytes(data, (size_t)len) ? len : -1;
 }
 
 /* USER CODE END 4 */

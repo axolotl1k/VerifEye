@@ -1,4 +1,8 @@
 #include "app.h"
+#include "console.h"
+#include "inspection.h"
+#include "storage.h"
+#ifndef INSPECTION_SIMULATION
 #if INFERENCE_DIAGNOSTIC
 #include "inference_diagnostic.h"
 #endif
@@ -7,6 +11,7 @@
 #include "platform_monitor.h"
 #endif
 #include "camera_service.h"
+#endif
 
 #include "servo.h"
 #include "photoresistor.h"
@@ -35,21 +40,59 @@
 #endif
 
 #define W25Q64_EXPECTED_JEDEC_ID (0xEF4017U)
-#define FLASH_TEST_SECTOR_ADDR   (0x7F0000U)
+#define MANUAL_CALIBRATION_LIGHT_PERCENT 50U
+#define INSPECTION_LIGHT_PERCENT 100U
+#define AUTO_CAPTURE_MIN_LIGHT_PERCENT 50U
+#define BEAM_LIGHT_SETTLE_MS 100U
+#define MANUAL_GATE_HOLD_MS 300U
 
 static servo_t servo;
 static photoresistor_t photoresistor;
 static backlight_t backlight;
 static w25q64_t flash;
 static ov5640_t camera; /* Read-only ID checks; configuration belongs to camera_service. */
+#ifndef INSPECTION_SIMULATION
 static uint32_t camera_reported_sequence;
 #if INFERENCE_LIVE
 static enum { MODEL_CHECK_IDLE, MODEL_CHECK_WAIT_SENSOR, MODEL_CHECK_CAPTURING } model_check;
 static uint32_t camera_initialized_ms;
 #endif
+#endif
 
 static button_t trigger_button;
 static button_t mode_button;
+static storage_result_t storage_state;
+static inspection_t inspection;
+static uint32_t last_adc_ms, mode_pressed_ms, beam_light_started_ms, beam_light_restored_ms;
+static uint16_t sensor_raw;
+static bool sensor_sampled, sensor_ok, mode_stop;
+static bool manual_inspection_light, beam_light_settling;
+static uint8_t manual_light_percent;
+static enum { AUTO_LIGHT_FIXED, AUTO_LIGHT_ADAPTIVE, AUTO_LIGHT_RESTORING } auto_light_state;
+
+static const inspection_config_t inspection_config = {
+    .sensor_calibrated = false,
+    .blocked_when_low = false,
+    .block_threshold = 3000U,
+    .clear_threshold = 2200U,
+#ifdef INSPECTION_SIMULATION
+    .allowed_markers = 1U,
+#else
+    .allowed_markers = 0U,
+#endif
+    .pass_angle = 135U,
+    .reject_angle = 45U,
+    .neutral_angle = 90U,
+    .score_scale = 1000U,
+    .settle_ms = BEAM_LIGHT_SETTLE_MS,
+    .manual_gate_hold_ms = MANUAL_GATE_HOLD_MS,
+#if INFERENCE_LIVE && !defined(INSPECTION_SIMULATION)
+    .capture_timeout_ms = 250U,
+#else
+    .capture_timeout_ms = 100U,
+#endif
+    .storage_timeout_ms = 500U,
+};
 
 static bool flash_run_self_test(uint32_t *out_id)
 {
@@ -61,43 +104,155 @@ static bool flash_run_self_test(uint32_t *out_id)
         *out_id = id;
     }
 
-    if (!id_read || id != W25Q64_EXPECTED_JEDEC_ID)
-    {
-        return false;
-    }
-
-    if (!w25q64_erase_sector(&flash, FLASH_TEST_SECTOR_ADDR))
-    {
-        return false;
-    }
-
-    const uint8_t pattern_tx[] = {
-        0xDEU, 0xADU, 0xBEU, 0xEFU,
-        0x01U, 0x02U, 0x03U, 0x04U
-    };
-
-    uint8_t pattern_rx[sizeof(pattern_tx)] = {0};
-
-    if (!w25q64_program_page(&flash,
-                             FLASH_TEST_SECTOR_ADDR,
-                             pattern_tx,
-                             sizeof(pattern_tx)))
-    {
-        return false;
-    }
-
-    if (!w25q64_read(&flash,
-                     FLASH_TEST_SECTOR_ADDR,
-                     pattern_rx,
-                     sizeof(pattern_rx)))
-    {
-        return false;
-    }
-
-    return memcmp(pattern_tx, pattern_rx, sizeof(pattern_tx)) == 0;
+    return id_read && id == W25Q64_EXPECTED_JEDEC_ID;
 }
 
-static void camera_diagnostic_init(void)
+static bool console_flash_ready(void)
+{
+    return flash_run_self_test(NULL);
+}
+
+static bool set_gate(uint16_t angle)
+{
+    return servo_set_angle(&servo, angle);
+}
+
+static void select_beam_thresholds(bool calibrated)
+{
+    inspection.config.sensor_calibrated = calibrated;
+    inspection.beam_known = false;
+    inspection.blocked = false;
+    inspection.armed = false;
+    sensor_sampled = false;
+}
+
+static bool set_calibration_light(uint8_t percent)
+{
+    if (!backlight_set_percent(&backlight, percent)) { return false; }
+    manual_light_percent = percent;
+    const bool calibrated = percent == MANUAL_CALIBRATION_LIGHT_PERCENT;
+    if (inspection.config.sensor_calibrated != calibrated) { select_beam_thresholds(calibrated); }
+    return true;
+}
+
+static bool prepare_mode_switch(uint32_t now_ms)
+{
+    const bool automatic = !inspection.automatic;
+    if (!backlight_set_percent(&backlight, automatic ? INSPECTION_LIGHT_PERCENT : 0U))
+    {
+        printf("[INSPECTION] error=ERR_LIGHT check=mode_switch\r\n");
+        fflush(stdout);
+        return false;
+    }
+
+    manual_light_percent = 0U;
+    auto_light_state = AUTO_LIGHT_FIXED;
+    select_beam_thresholds(false);
+    beam_light_settling = automatic;
+    beam_light_started_ms = now_ms;
+    return true;
+}
+
+static bool auto_inspection_light(uint16_t ambient, bool enabled, uint32_t now_ms)
+{
+    if (enabled)
+    {
+        const unsigned darkness = inspection.config.blocked_when_low ? 4095U - ambient : ambient;
+        const unsigned range = INSPECTION_LIGHT_PERCENT - AUTO_CAPTURE_MIN_LIGHT_PERCENT;
+        const uint8_t percent = (uint8_t)(AUTO_CAPTURE_MIN_LIGHT_PERCENT + range * darkness / 4095U);
+        if (!backlight_set_percent(&backlight, percent)) { return false; }
+        if (percent != INSPECTION_LIGHT_PERCENT) { auto_light_state = AUTO_LIGHT_ADAPTIVE; }
+    }
+    else if (auto_light_state == AUTO_LIGHT_ADAPTIVE)
+    {
+        if (!backlight_set_percent(&backlight, INSPECTION_LIGHT_PERCENT)) { return false; }
+        auto_light_state = AUTO_LIGHT_RESTORING;
+        beam_light_restored_ms = now_ms;
+    }
+    return true;
+}
+
+static bool inspection_light(uint16_t ambient, bool enabled, uint32_t now_ms)
+{
+    if (inspection.automatic) { return auto_inspection_light(ambient, enabled, now_ms); }
+    if (!enabled) { return true; }
+    if (!backlight_set_percent(&backlight, INSPECTION_LIGHT_PERCENT)) { return false; }
+    manual_inspection_light = true;
+    select_beam_thresholds(false);
+    return true;
+}
+
+static void restore_manual_light(void)
+{
+    manual_inspection_light = false;
+    const bool restored = backlight_set_percent(&backlight, manual_light_percent);
+    select_beam_thresholds(restored && manual_light_percent == MANUAL_CALIBRATION_LIGHT_PERCENT);
+    if (!restored)
+    {
+        printf("[INSPECTION] error=ERR_LIGHT check=manual_restore\r\n");
+        fflush(stdout);
+    }
+}
+
+static void inspection_led(inspection_led_t led)
+{
+    platform_leds_set(led == INS_LED_PASS, led == INS_LED_BUSY,
+                      led == INS_LED_REJECT || led == INS_LED_FAULT || storage_state != STORAGE_OK);
+}
+
+static inspection_result_t store_result(storage_result_t result)
+{
+    if (result == STORAGE_BUSY) { return INS_BUSY; }
+    if (result == STORAGE_OK) { return INS_OK; }
+    if (result == STORAGE_IO || result == STORAGE_NO_SPACE || result == STORAGE_CORRUPT ||
+        result == STORAGE_READ_ONLY || result == STORAGE_NOT_MOUNTED)
+    {
+        storage_state = result;
+    }
+    return INS_IO;
+}
+
+static inspection_result_t store_inspection(const inspection_record_t *record,
+                                             const inspection_frame_t *frame)
+{
+    if (frame != NULL && record->outcome == INS_REJECT)
+    {
+        const storage_rgb565_frame_t defect = {
+            .pixels = frame->pixels, .bytes = frame->bytes, .sequence = frame->sequence,
+            .captured_ms = frame->captured_ms, .width = frame->width, .height = frame->height,
+            .stride = frame->stride,
+        };
+        storage_result_t status = storage_save_defect(&defect);
+        if (status != STORAGE_OK) { return store_result(status); }
+    }
+
+    const inspection_prediction_t *prediction = &record->prediction;
+    const storage_sort_record_t row = {
+        .sequence = record->sequence, .trigger_ms = record->trigger_ms,
+        .completed_ms = record->completed_ms,
+        .marker_class_id = prediction->valid && prediction->marker_class < 16U ?
+                           prediction->marker_class : STORAGE_MARKER_UNKNOWN,
+        .outcome = record->outcome == INS_PASS ? STORAGE_SORT_PASS :
+                   record->outcome == INS_REJECT ? STORAGE_SORT_REJECT : STORAGE_SORT_ERROR,
+        .peak_score = prediction->valid ? prediction->peak_score : 0,
+        .score_scale = prediction->valid ? prediction->score_scale : 0U,
+        .error_name = record->error == INS_ERR_NONE ? NULL : inspection_error_name(record->error),
+    };
+    return store_result(storage_append_sort(&row));
+}
+
+static const inspection_io_t inspection_io = {
+    .light = inspection_light,
+    .gate = set_gate,
+    .store = store_inspection,
+    .indicate = inspection_led,
+#if INFERENCE_LIVE && !defined(INSPECTION_SIMULATION)
+    .now_ms = platform_camera_now_ms,
+#endif
+};
+
+#ifndef INSPECTION_SIMULATION
+static bool camera_diagnostic_init(void)
 {
     camera_reported_sequence = 0U;
     ve_result_t camera_status = camera_service_init();
@@ -117,9 +272,16 @@ static void camera_diagnostic_init(void)
         g_camera_debug.command = CAMERA_DEBUG_CAPTURE;
 #endif
     fflush(stdout);
+    return camera_status == VE_OK;
 }
 
 #if INFERENCE_LIVE
+static bool camera_diagnostics_busy(void)
+{
+    return model_check != MODEL_CHECK_IDLE || g_camera_debug.state == CAMERA_CAPTURING ||
+           g_camera_debug.state == CAMERA_FRAME_READY;
+}
+
 static void model_check_error(const char *stage, ve_result_t status)
 {
     printf("MODEL CHECK ERROR stage=%s status=%u\r\n", stage, (unsigned)status);
@@ -129,13 +291,19 @@ static void model_check_error(const char *stage, ve_result_t status)
 static void model_check_process(uint32_t now_ms)
 {
     if (platform_monitor_take_infer()) {
-        if (model_check == MODEL_CHECK_IDLE)
+        if (model_check == MODEL_CHECK_IDLE && !inspection.automatic && !console_snapshot_active() &&
+            inspection.state == INS_IDLE && inspection_quiescent(&inspection))
             model_check = MODEL_CHECK_WAIT_SENSOR;
         else
             model_check_error("request", VE_BUSY);
     }
 
     if (model_check == MODEL_CHECK_WAIT_SENSOR) {
+        if (console_snapshot_active()) {
+            model_check_error("request", VE_BUSY);
+            model_check = MODEL_CHECK_IDLE;
+            return;
+        }
         if ((uint32_t)(now_ms - camera_initialized_ms) < 500U) return; /* Sensor auto exposure. */
         const ve_result_t started = g_camera_debug.color_bars != 0U
             ? VE_UNSUPPORTED : camera_capture_request();
@@ -180,8 +348,22 @@ static void model_check_process(uint32_t now_ms)
 static void camera_diagnostic_poll(void)
 {
     uint32_t camera_command = g_camera_debug.command;
-    camera_service_process();
-    camera_diagnostic_process();
+#if INFERENCE_LIVE
+    if (camera_command != 0U && (inspection.automatic || model_check != MODEL_CHECK_IDLE ||
+        inspection.state != INS_IDLE || !inspection_quiescent(&inspection) || console_snapshot_active()))
+    {
+        g_camera_debug.command = 0U;
+        g_camera_debug.command_result = VE_BUSY;
+    }
+    else
+#endif
+    {
+#if !INFERENCE_LIVE
+        camera_service_process();
+#endif
+        camera_diagnostic_process();
+    }
+
     if (camera_command != 0U)
     {
         printf("CAMERA CMD=%lu result=%lu state=%lu\r\n",
@@ -216,6 +398,8 @@ static void camera_diagnostic_poll(void)
     }
 }
 
+#endif
+
 bool app_init(void)
 {
     if (!w25q64_init(&flash, platform_flash_get_ops()))
@@ -247,7 +431,7 @@ bool app_init(void)
         return false;
     }
 
-    if (!backlight_set_percent(&backlight, 70U))
+    if (!backlight_set_percent(&backlight, 0U))
     {
         return false;
     }
@@ -273,33 +457,55 @@ bool app_init(void)
     uint32_t flash_id = 0U;
     const bool flash_ok = flash_run_self_test(&flash_id);
 
+    storage_state = flash_ok ? storage_init(&flash) : STORAGE_IO;
+    const bool storage_ok = storage_state == STORAGE_OK;
+    if (!storage_ok) { platform_leds_set(false, false, true); }
+
+    uint16_t startup_raw = 0U, startup_mv = 0U;
+    const bool adc_ok = photoresistor_read(&photoresistor, &startup_raw, &startup_mv) && startup_raw <= 4095U;
     const bool uart_ok = platform_uart_start();
     const bool servo_ok = platform_servo_start();
+    const bool bring_up_ok = camera_ok && flash_ok && storage_ok && adc_ok && uart_ok && servo_ok;
 
     printf("\r\n============================================================\r\n");
     printf("                 VerifEye - STARTUP SELF-TEST                \r\n");
     printf("============================================================\r\n");
     printf(" Camera    | status=%-5s id=0x%04X check=chip_id\r\n",
            camera_ok ? "OK" : "ERROR", (unsigned int)cam_id);
-    printf(" Flash     | status=%-5s id=0x%06lX check=write_read\r\n",
+    printf(" Flash     | status=%-5s id=0x%06lX check=chip_id\r\n",
            flash_ok ? "OK" : "ERROR", (unsigned long)flash_id);
-    printf(" UART2     | status=%-5s check=rx_start baud=115200\r\n",
+    printf(" LittleFS  | status=%s check=mount_and_directories\r\n",
+           storage_result_text(storage_state));
+    printf(" Photo ADC | status=%-5s check=sample\r\n", adc_ok ? "OK" : "ERROR");
+    printf(" USART2    | status=%-5s check=rx_start baud=115200\r\n",
            uart_ok ? "OK" : "ERROR");
     printf(" Servo     | status=%-5s check=pwm_start target_deg=90\r\n",
            servo_ok ? "OK" : "ERROR");
     printf("------------------------------------------------------------\r\n");
     printf(" Bring-up  | status=%s\r\n",
-           camera_ok && flash_ok && uart_ok && servo_ok
-               ? "OK" : "ERROR");
+           bring_up_ok ? "OK" : "ERROR");
     printf("============================================================\r\n\r\n");
 
     fflush(stdout);
+
+    char startup[160];
+    (void)snprintf(startup, sizeof(startup),
+                   "STAT startup camera=%s flash=%s littlefs=%s servo=%s result=%s\r\n",
+                   camera_ok ? "OK" : "ERROR", flash_ok ? "OK" : "ERROR",
+                   storage_result_text(storage_state), servo_ok ? "OK" : "ERROR",
+                   bring_up_ok ? "OK" : "DEGRADED");
+    const bool report_ok = platform_uart_log_write_bytes(startup, strlen(startup));
+    if (!report_ok) {
+        printf("[USART3 TX] status=ERROR check=startup_report\r\n");
+        fflush(stdout);
+    }
 
     platform_button_event_t trigger, mode;
     platform_buttons_init(&trigger, &mode);
     button_init(&trigger_button, trigger.pressed, trigger.changed_at_ms, 30U);
     button_init(&mode_button, mode.pressed, mode.changed_at_ms, 30U);
 
+#ifndef INSPECTION_SIMULATION
 #if INFERENCE_DIAGNOSTIC
     inference_diagnostic_run();
 #endif
@@ -312,133 +518,125 @@ bool app_init(void)
            (unsigned)setup.cycle_counter_enabled);
     fflush(stdout);
 #endif
-    if (servo_ok) camera_diagnostic_init();
 #if INFERENCE_LIVE
+    const bool camera_ready = servo_ok && camera_diagnostic_init();
+    const inspection_services_t *services = inspection_live_services_init(
+        camera_ready, setup.init == INFERENCE_OK && setup.allocation == INFERENCE_OK);
+    model_check = MODEL_CHECK_IDLE;
     if (servo_ok) platform_monitor_start();
+#else
+    if (servo_ok) (void)camera_diagnostic_init();
 #endif
-    return servo_ok;
+#endif
+#if !INFERENCE_LIVE || defined(INSPECTION_SIMULATION)
+    const inspection_services_t *services = &inspection_services;
+#endif
+
+    manual_light_percent = 0U;
+    manual_inspection_light = false;
+    beam_light_settling = false;
+    auto_light_state = AUTO_LIGHT_FIXED;
+    sensor_sampled = false;
+    sensor_ok = false;
+    sensor_raw = 0U;
+    mode_stop = mode.pressed;
+    mode_pressed_ms = mode.changed_at_ms;
+    const bool inspection_ok = inspection_init(&inspection, &inspection_config,
+                                               services, &inspection_io);
+    if (inspection_ok)
+    {
+        console_init(&storage_state, &inspection, console_flash_ready, set_gate, set_calibration_light);
+    }
+    return servo_ok && uart_ok && report_ok && inspection_ok;
 }
 
 void app_process(uint32_t now_ms)
 {
+#ifndef INSPECTION_SIMULATION
     camera_diagnostic_poll();
 #if INFERENCE_LIVE
     model_check_process(now_ms);
 #endif
+#endif
 
-    static uint32_t last_status_block_ms;
-    static uint8_t led_step;
-    static bool servo_high;
+    if (beam_light_settling && (uint32_t)(now_ms - beam_light_started_ms) >= BEAM_LIGHT_SETTLE_MS)
+    {
+        beam_light_settling = false;
+        select_beam_thresholds(true);
+    }
+    if (auto_light_state == AUTO_LIGHT_RESTORING &&
+        (uint32_t)(now_ms - beam_light_restored_ms) >= BEAM_LIGHT_SETTLE_MS)
+    {
+        auto_light_state = AUTO_LIGHT_FIXED;
+        sensor_sampled = false;
+    }
+    if (manual_inspection_light && inspection.state == INS_LIGHT_PREPARE &&
+        !inspection.config.sensor_calibrated &&
+        (uint32_t)(now_ms - inspection.entered_ms) >= inspection.config.settle_ms)
+    {
+        select_beam_thresholds(true);
+    }
+    if (!sensor_sampled || (uint32_t)(now_ms - last_adc_ms) >= 2U)
+    {
+        uint16_t voltage_mv;
+        sensor_ok = photoresistor_read(&photoresistor, &sensor_raw, &voltage_mv) && sensor_raw <= 4095U;
+        sensor_sampled = true;
+        last_adc_ms = now_ms;
+    }
 
     platform_button_event_t trigger, mode;
     platform_buttons_take_events(&trigger, &mode);
-    if (trigger.changed)
+    if (trigger.changed) { button_on_edge(&trigger_button, trigger.pressed, trigger.changed_at_ms); }
+    if (mode.changed) { button_on_edge(&mode_button, mode.pressed, mode.changed_at_ms); }
+
+    const bool trigger_pressed = button_process(&trigger_button, now_ms);
+    const bool mode_was_pressed = mode_button.stable;
+    const bool mode_pressed = button_process(&mode_button, now_ms);
+    if (mode_pressed)
     {
-        button_on_edge(&trigger_button, trigger.pressed, trigger.changed_at_ms);
+        mode_pressed_ms = now_ms;
+        mode_stop = inspection_active(&inspection);
     }
-    if (mode.changed)
+    if (mode_button.stable && (uint32_t)(now_ms - mode_pressed_ms) >= 800U) { mode_stop = true; }
+
+#if INFERENCE_LIVE && !defined(INSPECTION_SIMULATION)
+    const bool diagnostic_busy = !inspection.automatic && camera_diagnostics_busy();
+#else
+    const bool diagnostic_busy = false;
+#endif
+    const bool mode_released = mode_was_pressed && !mode_button.stable;
+    const bool mode_requested = mode_released && !mode_stop && !diagnostic_busy &&
+                                !console_snapshot_active() && inspection.state == INS_IDLE;
+    const bool toggle_mode = mode_requested && sensor_ok && prepare_mode_switch(now_ms);
+    if (manual_light_percent != 0U && !manual_inspection_light && (mode_stop || !sensor_ok))
     {
-        button_on_edge(&mode_button, mode.pressed, mode.changed_at_ms);
+        (void)set_calibration_light(0U);
     }
-    if (button_process(&trigger_button, now_ms))
+    const inspection_input_t input = {
+        .sensor_ok = sensor_ok,
+        .beam_sample_paused = auto_light_state != AUTO_LIGHT_FIXED,
+        .storage_ready = storage_state == STORAGE_OK && !platform_storage_read_only(),
+        .console_busy = console_busy() || diagnostic_busy,
+        .trigger = trigger_pressed,
+        .acknowledge = trigger_pressed,
+        .toggle_mode = toggle_mode,
+        .stop = mode_button.stable && mode_stop,
+        .sensor_raw = sensor_raw,
+    };
+    if (mode_released) { mode_stop = false; }
+
+    const inspection_error_t previous_error = inspection.error;
+    const bool previous_mode = inspection.automatic;
+    inspection_process(&inspection, &input, now_ms);
+    if (manual_inspection_light && inspection.state == INS_IDLE) { restore_manual_light(); }
+    if (inspection.error != previous_error || inspection.automatic != previous_mode)
     {
-        printf("\r\n[BUTTON] name=trigger event=pressed\r\n");
+        printf("[INSPECTION] state=%s mode=%s error=%s\r\n", inspection_state_name(inspection.state),
+               inspection.automatic ? "AUTO" : "MANUAL", inspection_error_name(inspection.error));
         fflush(stdout);
     }
-    if (button_process(&mode_button, now_ms))
-    {
-        printf("\r\n[BUTTON] name=mode event=pressed\r\n");
-        fflush(stdout);
-    }
 
-    char line[PLATFORM_UART_LINE_CAPACITY];
-
-    if (platform_uart_read_line(line, sizeof(line)))
-    {
-        printf("\r\n[UART2 RX] %s\r\n", line);
-        fflush(stdout);
-
-        bool echo_ok = platform_uart_write("STM32 Received: ");
-
-        if (echo_ok)
-        {
-            echo_ok = platform_uart_write(line);
-        }
-
-        if (echo_ok)
-        {
-            echo_ok = platform_uart_write("\r\n");
-        }
-
-        if (!echo_ok)
-        {
-            printf("[UART2 TX] status=ERROR check=echo_tx\r\n");
-            fflush(stdout);
-        }
-    }
-
-    if ((uint32_t)(now_ms - last_status_block_ms) >= 2000U)
-    {
-        last_status_block_ms = now_ms;
-
-        servo_high = !servo_high;
-        const uint16_t angle = servo_high ? 45U : 135U;
-        const bool servo_ok = servo_set_angle(&servo, angle);
-
-        platform_leds_set(led_step == 0U,
-                          led_step == 1U,
-                          led_step == 2U);
-
-        const uint8_t percent = 70U;
-
-        const bool backlight_ok =
-            backlight_set_percent(&backlight, percent);
-
-        uint16_t photo_raw = 0U;
-        uint16_t photo_mv = 0U;
-
-        const bool photo_ok =
-            photoresistor_read(&photoresistor, &photo_raw, &photo_mv);
-
-        uint16_t cam_id = 0U;
-        const bool camera_ok = ov5640_read_id(&camera, &cam_id) &&
-                               cam_id == OV5640_CHIP_ID;
-
-        uint32_t flash_id = 0U;
-        const bool flash_ok = w25q64_read_id(&flash, &flash_id) &&
-                              flash_id == W25Q64_EXPECTED_JEDEC_ID;
-
-        static const char *const led_names[] = {
-            "PASS", "BUSY", "ALARM", "ALL_OFF"
-        };
-
-        printf("\r\n=== SYSTEM STATUS | time_ms=%lu ===\r\n",
-               (unsigned long)now_ms);
-        printf(" Camera    | status=%-5s id=0x%04X check=chip_id\r\n",
-               camera_ok ? "OK" : "ERROR", (unsigned int)cam_id);
-        printf(" Flash     | status=%-5s id=0x%06lX check=chip_id\r\n",
-               flash_ok ? "OK" : "ERROR", (unsigned long)flash_id);
-
-        if (photo_ok)
-        {
-            printf(" Photo ADC | status=OK    raw=%u voltage_mv=%u\r\n",
-                   (unsigned int)photo_raw, (unsigned int)photo_mv);
-        }
-        else
-        {
-            printf(" Photo ADC | status=ERROR raw=NA voltage_mv=NA\r\n");
-        }
-
-        printf(" Backlight | status=%-5s duty_percent=%u\r\n",
-               backlight_ok ? "OK" : "ERROR", (unsigned int)percent);
-        printf(" Servo     | status=%-5s target_deg=%u check=command_only\r\n",
-               servo_ok ? "OK" : "ERROR", (unsigned int)angle);
-        printf(" LED       | step=%u output=%s\r\n",
-               (unsigned int)led_step, led_names[led_step]);
-        printf("============================================================\r\n");
-
-        fflush(stdout);
-
-        led_step = (uint8_t)((led_step + 1U) % 4U);
-    }
+    storage_result_t previous_storage = storage_state;
+    console_process();
+    if (inspection.state == INS_IDLE && previous_storage != storage_state) { inspection_led(INS_LED_IDLE); }
 }

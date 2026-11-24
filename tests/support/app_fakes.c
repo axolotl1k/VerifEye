@@ -1,4 +1,5 @@
 #include "app_fakes.h"
+#include "storage.h"
 #include "servo.h"
 #include "photoresistor.h"
 #include "button.h"
@@ -24,11 +25,22 @@ bool app_capture_prerequisites, app_camera_powered;
 enum app_failure app_failure;
 char app_log[32768];
 unsigned app_adc_reads, app_flash_reads, app_camera_reads, app_led_calls;
-uint16_t app_angle;
+unsigned app_flash_mutations, app_sort_writes;
+const char *app_sort_error;
+unsigned app_storage_init_calls, app_storage_provision_calls;
+storage_result_t app_provision_result, app_check_result, app_cat_read_result;
+unsigned app_check_calls, app_cat_close_calls;
+char app_written_path[128], app_written_text[128];
+static bool app_cat_sent;
+bool app_uart_blank_line, app_cat_no_newline;
+static unsigned directory_kind, directory_index;
+storage_result_t app_storage_result;
+uint16_t app_angle, app_adc_value;
 uint8_t app_percent;
 bool app_trigger, app_mode, app_photo_ok, app_echo_ok;
 char app_uart_line[128], app_uart_output[1024];
 unsigned app_uart_write_calls, app_uart_fail_at;
+bool app_log_write_ok;
 static const uint8_t pattern[] = {0xDE, 0xAD, 0xBE, 0xEF, 1, 2, 3, 4};
 void app_log_clear(void) { app_log[0] = '\0'; }
 
@@ -43,7 +55,24 @@ void app_fakes_reset(void)
     app_capture_prerequisites = app_camera_powered = false;
     app_log_clear();
     app_adc_reads = 0;
+    app_adc_value = 2620U;
     app_flash_reads = 0;
+    app_flash_mutations = 0;
+    app_sort_writes = 0;
+    app_sort_error = NULL;
+    app_storage_init_calls = 0;
+    app_storage_provision_calls = 0;
+    app_provision_result = STORAGE_OK;
+    app_check_result = STORAGE_OK;
+    app_cat_read_result = STORAGE_OK;
+    app_check_calls = 0;
+    app_cat_close_calls = 0;
+    directory_kind = 0U;
+    directory_index = 0U;
+    app_written_path[0] = '\0';
+    app_written_text[0] = '\0';
+    app_cat_sent = false;
+    app_storage_result = STORAGE_OK;
     app_camera_reads = 0;
     app_led_calls = 0;
     app_angle = 0;
@@ -56,6 +85,9 @@ void app_fakes_reset(void)
     app_uart_output[0] = '\0';
     app_uart_write_calls = 0;
     app_uart_fail_at = 0;
+    app_log_write_ok = true;
+    app_uart_blank_line = false;
+    app_cat_no_newline = false;
 }
 
 int test_printf(const char* format, ...)
@@ -72,6 +104,171 @@ int test_fflush(FILE* stream)
 {
     (void)stream;
     return 0;
+}
+
+storage_result_t storage_init(w25q64_t *d)
+{
+    (void)d;
+    ++app_storage_init_calls;
+    return app_storage_result;
+}
+
+storage_result_t storage_provision(void)
+{
+    ++app_storage_provision_calls;
+    return app_provision_result;
+}
+
+storage_result_t storage_reformat(void)
+{
+    return storage_provision();
+}
+
+storage_result_t storage_append_sort(const storage_sort_record_t *record)
+{
+    ++app_sort_writes;
+    app_sort_error = record->error_name;
+    return app_check_result;
+}
+
+storage_result_t storage_save_defect(const storage_rgb565_frame_t *frame)
+{
+    (void)frame;
+    return app_check_result;
+}
+
+storage_result_t storage_write_check(void)
+{
+    ++app_check_calls;
+    return app_check_result;
+}
+
+storage_result_t storage_write_text(const char *path, const char *text)
+{
+    snprintf(app_written_path, sizeof(app_written_path), "%s", path);
+    snprintf(app_written_text, sizeof(app_written_text), "%s", text);
+    return app_check_result;
+}
+
+storage_result_t storage_append_text(const char *path, const char *text)
+{
+    return storage_write_text(path, text);
+}
+
+storage_result_t platform_storage_mkdir(const char *path)
+{
+    return storage_write_text(path, "");
+}
+
+storage_result_t platform_storage_remove_file(const char *path)
+{
+    return storage_write_text(path, "");
+}
+
+storage_result_t platform_storage_remove_empty_dir(const char *path)
+{
+    return storage_write_text(path, "");
+}
+
+storage_result_t platform_storage_publish_file(const char *from, const char *to)
+{
+    return storage_write_text(from, to);
+}
+
+bool platform_storage_mounted(void) { return app_storage_result == STORAGE_OK; }
+bool platform_storage_read_only(void) { return false; }
+
+platform_uart_stats_t platform_uart_get_stats(void)
+{
+    return (platform_uart_stats_t){0};
+}
+
+void platform_uart_reset_stats(void)
+{
+}
+
+storage_result_t platform_storage_open(const char *path, storage_open_mode_t mode)
+{
+    app_cat_sent = false;
+    return mode == STORAGE_READ && strcmp(path, "/logs/check.txt") == 0
+        ? STORAGE_OK : STORAGE_NOT_FOUND;
+}
+
+storage_result_t platform_storage_read(void *buffer, size_t capacity, size_t *count)
+{
+    static const char message[] = "VerifEye LittleFS persistence check\r\n";
+    *count = 0U;
+    if (app_cat_read_result != STORAGE_OK) { return app_cat_read_result; }
+    const size_t length = sizeof(message) - 1U - (app_cat_no_newline ? 2U : 0U);
+    if (!app_cat_sent && capacity >= length)
+    {
+        *count = length;
+        memcpy(buffer, message, *count);
+        app_cat_sent = true;
+    }
+    return STORAGE_OK;
+}
+
+storage_result_t platform_storage_close(void)
+{
+    ++app_cat_close_calls;
+    return STORAGE_OK;
+}
+
+storage_result_t platform_storage_dir_open(const char *path)
+{
+    if (strcmp(path, "/") == 0) { directory_kind = 1U; }
+    else if (strcmp(path, "/logs") == 0) { directory_kind = 2U; }
+    else if (strcmp(path, "/defects") == 0) { directory_kind = 3U; }
+    else { return STORAGE_NOT_FOUND; }
+    directory_index = 0U;
+    return STORAGE_OK;
+}
+
+storage_result_t platform_storage_dir_next(storage_entry_t *entry, bool *end)
+{
+    if (directory_kind == 0U) { return STORAGE_NOT_MOUNTED; }
+    *entry = (storage_entry_t){0};
+    *end = false;
+    switch (directory_index++)
+    {
+    case 0U: strcpy(entry->name, "."); break;
+    case 1U: strcpy(entry->name, ".."); break;
+    case 2U:
+        if (directory_kind == 1U)
+        {
+            strcpy(entry->name, "logs");
+            entry->directory = true;
+        }
+        else if (directory_kind == 2U)
+        {
+            strcpy(entry->name, "mydata.txt");
+            entry->size = 20U;
+        }
+        else { *end = true; }
+        break;
+    default: *end = true; break;
+    }
+    return STORAGE_OK;
+}
+
+storage_result_t platform_storage_dir_close(void)
+{
+    directory_kind = 0U;
+    return STORAGE_OK;
+}
+
+const char *storage_result_text(storage_result_t r)
+{
+    switch (r) {
+    case STORAGE_OK: return "OK";
+    case STORAGE_CORRUPT: return "UNFORMATTED_OR_CORRUPT";
+    case STORAGE_NO_SPACE: return "NO_SPACE";
+    case STORAGE_NOT_FOUND: return "NOT_FOUND";
+    case STORAGE_EXISTS: return "EXISTS";
+    case STORAGE_INVALID: return "INVALID";
+    default: return "IO_ERROR";
+    }
 }
 
 bool servo_init(servo_t* d, servo_set_pulse_fn fn)
@@ -101,7 +298,7 @@ bool photoresistor_read(photoresistor_t* d, uint16_t* raw, uint16_t* mv)
     (void)d;
     app_adc_reads++;
     if (!app_photo_ok)return false;
-    *raw = 2620;
+    *raw = app_adc_value;
     *mv = 2111;
     return true;
 }
@@ -181,6 +378,7 @@ bool w25q64_read_id(w25q64_t* d, uint32_t* id)
 
 bool w25q64_erase_sector(w25q64_t* d, uint32_t a)
 {
+    ++app_flash_mutations;
     (void)d;
     (void)a;
     return app_failure != FAIL_ERASE;
@@ -188,6 +386,7 @@ bool w25q64_erase_sector(w25q64_t* d, uint32_t a)
 
 bool w25q64_program_page(w25q64_t* d, uint32_t a, const uint8_t* v, size_t n)
 {
+    ++app_flash_mutations;
     (void)d;
     (void)a;
     (void)v;
@@ -239,7 +438,8 @@ const ov5640_ops_t* platform_camera_get_ops(void)
 bool platform_uart_start(void) { return app_failure != FAIL_UART_START; }
 bool platform_uart_read_line(char* buffer, size_t capacity)
 {
-    if (!app_uart_line[0])return false;
+    if (!app_uart_line[0] && !app_uart_blank_line) { return false; }
+    app_uart_blank_line = false;
     snprintf(buffer, capacity, "%s", app_uart_line);
     app_uart_line[0] = '\0';
     return true;
@@ -247,10 +447,26 @@ bool platform_uart_read_line(char* buffer, size_t capacity)
 
 bool platform_uart_write(const char* text)
 {
+    return platform_uart_write_bytes(text, strlen(text));
+}
+
+bool platform_uart_write_bytes(const void *data, size_t size)
+{
     app_uart_write_calls++;
     if (!app_echo_ok || app_uart_write_calls == app_uart_fail_at)return false;
     size_t used = strlen(app_uart_output);
-    snprintf(app_uart_output + used, sizeof(app_uart_output) - used, "%s", text);
+    if (size >= sizeof(app_uart_output) - used) { return false; }
+    memcpy(app_uart_output + used, data, size);
+    app_uart_output[used + size] = '\0';
+    return true;
+}
+
+bool platform_uart_log_write_bytes(const void *data, size_t size)
+{
+    size_t used = strlen(app_log);
+    if (!app_log_write_ok || size >= sizeof(app_log) - used) { return false; }
+    memcpy(app_log + used, data, size);
+    app_log[used + size] = '\0';
     return true;
 }
 

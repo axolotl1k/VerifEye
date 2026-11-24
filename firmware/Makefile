@@ -203,7 +203,11 @@ $(BUILD_DIR)/%.bin: $(BUILD_DIR)/%.elf | $(BUILD_DIR)
 	$(BIN) $< $@	
 	
 $(BUILD_DIR):
-	mkdir $@		
+ifeq ($(OS),Windows_NT)
+	mkdir "$(subst /,\,$@)"
+else
+	mkdir -p "$@"
+endif
 
 #######################################
 # clean up
