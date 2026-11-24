@@ -37,6 +37,8 @@ static inspection_result_t get_frame(inspection_frame_t *frame)
         .pixels = ready.data, .bytes = ready.size_bytes, .sequence = ready.sequence,
         .captured_ms = (uint32_t)(ready.captured_at_us / 1000U),
         .capture_us = g_camera_debug.capture_elapsed_us,
+        .vsync_dma_us = g_camera_debug.vsync_dma_us,
+        .camera_timing_valid = g_camera_debug.timing_valid != 0U,
         .width = ready.width, .height = ready.height,
         .stride = ready.stride_bytes <= UINT16_MAX ? (uint16_t)ready.stride_bytes : 0U,
         .format = ready.format == VE_PIX_RGB565 ? INS_RGB565_LE : INS_PIXEL_UNSUPPORTED,

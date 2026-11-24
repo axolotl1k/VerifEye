@@ -96,12 +96,11 @@ int main(void)
   SystemClock_Config();
 
   /* USER CODE BEGIN SysInit */
-#if CPU_ICACHE
   SCB_EnableICache();
-#endif
-#if CPU_DCACHE
-  if ((SCB->CCR & SCB_CCR_DC_Msk) == 0U) SCB_EnableDCache();
-#endif
+  if ((SCB->CCR & SCB_CCR_DC_Msk) == 0U)
+  {
+    SCB_EnableDCache();
+  }
 
   /* USER CODE END SysInit */
 

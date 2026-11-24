@@ -8,8 +8,14 @@ static volatile bool initialized;
 static void capture(volatile platform_button_event_t *event,
                     GPIO_TypeDef *port, uint16_t pin)
 {
-    event->pressed = HAL_GPIO_ReadPin(port, pin) == GPIO_PIN_RESET;
-    event->changed_at_ms = HAL_GetTick();
+    const bool pressed = HAL_GPIO_ReadPin(port, pin) == GPIO_PIN_RESET;
+    const uint32_t now = HAL_GetTick();
+    if (!pressed && event->pressed && now - event->changed_at_ms >= PLATFORM_BUTTON_DEBOUNCE_MS)
+    {
+        event->completed_press = true;
+    }
+    event->pressed = pressed;
+    event->changed_at_ms = now;
     event->changed = true;
 }
 
@@ -18,6 +24,8 @@ void platform_buttons_init(platform_button_event_t *trigger,
 {
     const uint32_t primask = __get_PRIMASK();
     __disable_irq();
+    trigger_event = (platform_button_event_t){0};
+    mode_event = (platform_button_event_t){0};
     capture(&trigger_event, BTN_TRIG_GPIO_Port, BTN_TRIG_Pin);
     capture(&mode_event, BTN_MODE_GPIO_Port, BTN_MODE_Pin);
     trigger_event.changed = false;
@@ -54,5 +62,7 @@ void platform_buttons_take_events(platform_button_event_t *trigger,
     *mode = mode_event;
     trigger_event.changed = false;
     mode_event.changed = false;
+    trigger_event.completed_press = false;
+    mode_event.completed_press = false;
     __set_PRIMASK(primask);
 }

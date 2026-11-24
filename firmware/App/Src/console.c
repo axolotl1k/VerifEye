@@ -368,10 +368,21 @@ static bool parse_number(const char *word, unsigned maximum, unsigned *out)
 static void command_gate(char *args)
 {
     const char *word = take_word(&args);
-    unsigned angle;
-    if (*args != '\0' || !parse_number(word, 135U, &angle) || angle < 45U)
+    const inspection_config_t *config = &inspection->config;
+    unsigned low = config->pass_angle;
+    unsigned high = config->pass_angle;
+    const unsigned angles[] = {config->reject_angle, config->neutral_angle};
+    for (size_t i = 0; i < sizeof(angles) / sizeof(angles[0]); ++i)
     {
-        reply("Usage: gate <45..135>\r\n");
+        if (angles[i] < low) { low = angles[i]; }
+        if (angles[i] > high) { high = angles[i]; }
+    }
+    unsigned angle;
+    if (*args != '\0' || !parse_number(word, high, &angle) || angle < low)
+    {
+        char usage[40];
+        (void)snprintf(usage, sizeof(usage), "Usage: gate <%u..%u>\r\n", low, high);
+        reply(usage);
     }
     else if (*storage_status != STORAGE_OK || inspection->state == INS_FAULT) { reply("gate: FAULT\r\n"); }
     else if (inspection->beam_known && inspection->blocked) { reply("gate: BUSY\r\n"); }
@@ -469,7 +480,7 @@ static void command_stats(char *args)
         return;
     }
 
-    char line[144];
+    char line[176];
     const platform_uart_stats_t counters = platform_uart_get_stats();
     (void)snprintf(line, sizeof(line), "stats: rx_overflow=%" PRIu32 " rx_dropped=%" PRIu32
                    " rx_errors=%" PRIu32 " inspection_metrics=%s\r\n",
@@ -481,14 +492,19 @@ static void command_stats(char *args)
     if (!metrics->available) { return; }
     char preprocess[11] = "NA";
     char inference[11] = "NA";
+    char vsync_dma[11] = "NA";
+    if (metrics->camera_timing_valid)
+    {
+        (void)snprintf(vsync_dma, sizeof(vsync_dma), "%" PRIu32, metrics->vsync_dma_us);
+    }
     if (metrics->inference_timed)
     {
         (void)snprintf(preprocess, sizeof(preprocess), "%" PRIu32, metrics->preprocess_us);
         (void)snprintf(inference, sizeof(inference), "%" PRIu32, metrics->inference_us);
     }
     (void)snprintf(line, sizeof(line), "inspection_metrics: seq=%" PRIu32 " capture_us=%" PRIu32
-                   " preprocess_us=%s inference_us=%s cycle_ms=%" PRIu32 "\r\n",
-                   metrics->sequence, metrics->capture_us, preprocess, inference, metrics->cycle_ms);
+                   " preprocess_us=%s inference_us=%s cycle_ms=%" PRIu32 " vsync_dma_us=%s\r\n",
+                   metrics->sequence, metrics->capture_us, preprocess, inference, metrics->cycle_ms, vsync_dma);
     reply(line);
 }
 
@@ -570,7 +586,7 @@ static void dispatch(char *line)
         reply("help | status | pwd | cd [dir] | ls [dir] | cat <file> | mkdir <dir>\r\n"
               "write <file> <text> | append <file> <text> | mv <file> <new-path>\r\n"
               "rm confirm <file> | rmdir confirm <empty-directory> | format\r\n"
-              "storage test | gate <45..135> | snap | stats [reset] | echo [text] | light <0..100|on|off>\r\n");
+              "storage test | gate <angle> | snap | stats [reset] | echo [text] | light <0..100|on|off>\r\n");
 #ifdef INSPECTION_SIMULATION
         reply("simulate <pass|reject>\r\n");
 #endif

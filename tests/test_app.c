@@ -360,9 +360,11 @@ static void test_app_console_controller_commands(void)
     submit_uart_command("gate 9999");
     TEST_ASSERT_NOT_NULL(strstr(app_uart_output, "Usage: gate"));
     submit_uart_command("gate 91");
+    TEST_ASSERT_NOT_NULL(strstr(app_uart_output, "Usage: gate <45..90>"));
+    submit_uart_command("gate 45");
     TEST_ASSERT_EQUAL_STRING("verifeye:/$ ", app_uart_output);
     app_process(22000U);
-    TEST_ASSERT_EQUAL_UINT16(91U, app_angle);
+    TEST_ASSERT_EQUAL_UINT16(45U, app_angle);
 
     app_failure = FAIL_ANGLE;
     submit_uart_command("gate 90");
@@ -477,6 +479,7 @@ static void test_stats_reports_and_resets_inspection_metrics(void)
         .services = &services,
         .metrics = {.sequence = 3U, .capture_us = 140000U, .preprocess_us = 29000U,
                     .inference_us = 867000U, .cycle_ms = 1120U,
+                    .vsync_dma_us = 87000U, .camera_timing_valid = true,
                     .available = true, .inference_timed = true},
     };
     console_init(&storage, &machine, NULL, NULL, NULL);
@@ -485,13 +488,15 @@ static void test_stats_reports_and_resets_inspection_metrics(void)
     console_process();
     TEST_ASSERT_NOT_NULL(strstr(app_uart_output, "inspection_metrics=OK"));
     TEST_ASSERT_NOT_NULL(strstr(app_uart_output,
-        "seq=3 capture_us=140000 preprocess_us=29000 inference_us=867000 cycle_ms=1120"));
+        "seq=3 capture_us=140000 preprocess_us=29000 inference_us=867000 cycle_ms=1120 vsync_dma_us=87000"));
 
     machine.metrics.inference_timed = false;
+    machine.metrics.camera_timing_valid = false;
     app_uart_output[0] = '\0';
     strcpy(app_uart_line, "stats");
     console_process();
     TEST_ASSERT_NOT_NULL(strstr(app_uart_output, "preprocess_us=NA inference_us=NA"));
+    TEST_ASSERT_NOT_NULL(strstr(app_uart_output, "vsync_dma_us=NA"));
 
     app_uart_output[0] = '\0';
     strcpy(app_uart_line, "stats reset");

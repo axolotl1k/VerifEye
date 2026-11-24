@@ -142,6 +142,23 @@ static void test_mailbox_consumption_preserves_irq_mask(void)
     TEST_ASSERT_EQUAL_UINT(0U, primask);
 }
 
+static void test_mode_press_is_retained_until_read(void)
+{
+    platform_button_event_t trigger, mode;
+    edge(true, true, 10U);
+    edge(true, false, 39U);
+    platform_buttons_take_events(&trigger, &mode);
+    TEST_ASSERT_FALSE(mode.completed_press);
+
+    edge(true, true, 100U);
+    edge(true, false, 131U);
+    platform_buttons_take_events(&trigger, &mode);
+    TEST_ASSERT_TRUE(mode.completed_press);
+    TEST_ASSERT_FALSE(mode.pressed);
+    platform_buttons_take_events(&trigger, &mode);
+    TEST_ASSERT_FALSE(mode.completed_press);
+}
+
 int main(void)
 {
     UNITY_BEGIN();
@@ -151,5 +168,6 @@ int main(void)
     RUN_TEST(test_simultaneous_buttons_and_initially_held);
     RUN_TEST(test_newer_irq_timestamp_and_clock_wraparound);
     RUN_TEST(test_mailbox_consumption_preserves_irq_mask);
+    RUN_TEST(test_mode_press_is_retained_until_read);
     return UNITY_END();
 }

@@ -153,9 +153,9 @@ static void process_inference(inspection_t *s, uint32_t now)
 {
     inspection_prediction_t *p = &s->record.prediction;
     inspection_result_t r = s->services->infer(&s->frame, p);
-    if (r != INS_OK || !p->valid || p->model_used == s->services->simulation ||
-        p->frame_sequence != s->frame.sequence || p->marker_class >= 16U ||
-        p->score_scale != s->config.score_scale || p->peak_score < s->config.min_peak_score)
+    if (r != INS_OK || p->model_used == s->services->simulation ||
+        p->frame_sequence != s->frame.sequence || p->score_scale != s->config.score_scale ||
+        (p->valid ? p->marker_class >= 16U : p->marker_class != UINT8_MAX))
     {
         fault(s, r == INS_UNAVAILABLE ? INS_ERR_INFERENCE_UNAVAILABLE : INS_ERR_INFERENCE, now);
         return;
@@ -164,7 +164,9 @@ static void process_inference(inspection_t *s, uint32_t now)
     {
         s->services->inference_finished(now, p->duration_us, s->services->simulation);
     }
-    s->record.outcome = (s->config.allowed_markers & (1U << p->marker_class)) ? INS_PASS : INS_REJECT;
+    const bool allowed = p->valid && p->peak_score >= s->config.min_peak_score &&
+                         (s->config.allowed_markers & (1U << p->marker_class)) != 0U;
+    s->record.outcome = allowed ? INS_PASS : INS_REJECT;
     enter(s, INS_SORT, now);
 }
 
@@ -177,13 +179,12 @@ bool inspection_init(inspection_t *s, const inspection_config_t *config,
          services->capture_request == NULL || services->frame_get == NULL || services->frame_release == NULL)) ||
         (services->inference_available && services->infer == NULL) ||
         config->score_scale == 0U || config->capture_timeout_ms == 0U || config->capture_timeout_ms > 1000U ||
-        config->settle_ms > 1000U || config->manual_gate_hold_ms >= JAM_LIMIT_MS ||
+        config->settle_ms > 1000U || config->gate_hold_ms >= JAM_LIMIT_MS ||
         config->storage_timeout_ms == 0U || config->storage_timeout_ms > 60000U ||
         config->pass_angle < 45U || config->pass_angle > 135U ||
         config->reject_angle < 45U || config->reject_angle > 135U ||
         config->neutral_angle < 45U || config->neutral_angle > 135U ||
-        config->pass_angle == config->reject_angle || config->neutral_angle == config->pass_angle ||
-        config->neutral_angle == config->reject_angle ||
+        config->pass_angle == config->reject_angle ||
         (config->sensor_calibrated && (config->block_threshold > ADC_MAX || config->clear_threshold > ADC_MAX ||
          (config->blocked_when_low ? config->block_threshold >= config->clear_threshold :
                                     config->block_threshold <= config->clear_threshold))))
@@ -207,6 +208,8 @@ static void record_metrics(inspection_t *s)
     s->metrics = (inspection_metrics_t){
         .sequence = s->record.sequence,
         .capture_us = s->frame.capture_us,
+        .vsync_dma_us = s->frame.vsync_dma_us,
+        .camera_timing_valid = s->frame.camera_timing_valid,
         .preprocess_us = prediction->preprocess_us,
         .inference_us = prediction->invoke_us,
         .cycle_ms = s->io->now_ms() - s->record.trigger_ms,
@@ -308,7 +311,7 @@ void inspection_process(inspection_t *s, const inspection_input_t *in, uint32_t 
     }
     case INS_WAIT_CLEAR:
         if (!in->beam_sample_paused && s->beam_known && !s->blocked &&
-            (s->automatic || (uint32_t)(now - s->gate_ms) >= s->config.manual_gate_hold_ms))
+            (uint32_t)(now - s->gate_ms) >= s->config.gate_hold_ms)
         {
             if (!s->io->gate(s->config.neutral_angle)) { fault(s, INS_ERR_SERVO, now); }
             else

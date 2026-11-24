@@ -190,7 +190,7 @@ static void metrics_publish_only_after_the_record_is_saved(void)
 static void manual_inspection_waits_for_beam_and_holds_the_gate(void)
 {
     fsm.config.sensor_calibrated = false;
-    fsm.config.manual_gate_hold_ms = 300U;
+    fsm.config.gate_hold_ms = 300U;
     manual_begin();
     TEST_ASSERT_EQUAL(INS_LIGHT_PREPARE, fsm.state);
     TEST_ASSERT_TRUE(illuminated);
@@ -326,18 +326,23 @@ static void stop_drains_pending_capture_even_after_timeout(void)
     TEST_ASSERT_EQUAL_UINT(0U, gates);
 }
 
-static void rejects_unacceptable_prediction_and_releases(void)
+static void rejects_unknown_prediction_and_saves_frame(void)
 {
-    prediction.peak_score = 649;
+    prediction.valid = false;
+    prediction.marker_class = UINT8_MAX;
+    prediction.peak_score = 245;
     manual_begin();
     tick(10U);
     tick(11U);
     tick(12U);
-    TEST_ASSERT_EQUAL(INS_ERR_INFERENCE, fsm.error);
+    TEST_ASSERT_EQUAL(INS_ERR_NONE, fsm.error);
     tick(13U);
+    TEST_ASSERT_EQUAL_UINT16(45U, angle);
+    tick(14U);
     TEST_ASSERT_FALSE(borrowed);
-    TEST_ASSERT_EQUAL(INS_ERROR, latest.outcome);
-    TEST_ASSERT_EQUAL_UINT(0U, gates);
+    TEST_ASSERT_EQUAL(INS_REJECT, latest.outcome);
+    TEST_ASSERT_EQUAL_INT32(245, latest.prediction.peak_score);
+    TEST_ASSERT_EQUAL_UINT(1U, gates);
 }
 
 static void storage_timeout_releases_and_blocks_sorting(void)
@@ -477,8 +482,11 @@ static void rejects_invalid_configuration(void)
     config.capture_timeout_ms = 1001U;
     TEST_ASSERT_FALSE(inspection_init(&fsm, &config, &services, &io));
     config.capture_timeout_ms = 100U;
-    config.neutral_angle = config.reject_angle;
+    config.neutral_angle = config.pass_angle;
+    TEST_ASSERT_TRUE(inspection_init(&fsm, &config, &services, &io));
+    config.reject_angle = config.pass_angle;
     TEST_ASSERT_FALSE(inspection_init(&fsm, &config, &services, &io));
+    config.reject_angle = 45U;
     config.neutral_angle = 90U;
     config.clear_threshold = config.block_threshold;
     TEST_ASSERT_FALSE(inspection_init(&fsm, &config, &services, &io));
@@ -589,7 +597,7 @@ int main(void)
     RUN_TEST(auto_hysteresis_and_delayed_pass);
     RUN_TEST(reject_and_jam_recovery);
     RUN_TEST(stop_drains_pending_capture_even_after_timeout);
-    RUN_TEST(rejects_unacceptable_prediction_and_releases);
+    RUN_TEST(rejects_unknown_prediction_and_saves_frame);
     RUN_TEST(storage_timeout_releases_and_blocks_sorting);
     RUN_TEST(absent_services_and_policy_do_not_actuate);
     RUN_TEST(sensor_high_polarity_and_button_stop);

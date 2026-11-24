@@ -332,8 +332,8 @@ static platform_button_event_t trigger_event, mode_event;
 void platform_buttons_init(platform_button_event_t *trigger,
                            platform_button_event_t *mode)
 {
-    trigger_event = (platform_button_event_t){false, app_trigger, 0U};
-    mode_event = (platform_button_event_t){false, app_mode, 0U};
+    trigger_event = (platform_button_event_t){.pressed = app_trigger};
+    mode_event = (platform_button_event_t){.pressed = app_mode};
     *trigger = trigger_event;
     *mode = mode_event;
 }
@@ -341,7 +341,13 @@ void platform_buttons_init(platform_button_event_t *trigger,
 void app_button_edge(bool mode, bool pressed, uint32_t now_ms)
 {
     platform_button_event_t *event = mode ? &mode_event : &trigger_event;
-    *event = (platform_button_event_t){true, pressed, now_ms};
+    if (!pressed && event->pressed && now_ms - event->changed_at_ms >= PLATFORM_BUTTON_DEBOUNCE_MS)
+    {
+        event->completed_press = true;
+    }
+    event->changed = true;
+    event->pressed = pressed;
+    event->changed_at_ms = now_ms;
 }
 
 void platform_buttons_take_events(platform_button_event_t *trigger,
@@ -352,6 +358,8 @@ void platform_buttons_take_events(platform_button_event_t *trigger,
     *mode = mode_event;
     trigger_event.changed = false;
     mode_event.changed = false;
+    trigger_event.completed_press = false;
+    mode_event.completed_press = false;
 }
 
 void platform_leds_set(bool pass,bool busy,bool alarm)

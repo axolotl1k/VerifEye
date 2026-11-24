@@ -28,10 +28,10 @@ typedef enum { INS_RGB565_LE, INS_PIXEL_UNSUPPORTED } inspection_pixel_format_t;
 typedef struct {
     const uint8_t *pixels;
     size_t bytes;
-    uint32_t sequence, captured_ms, capture_us;
+    uint32_t sequence, captured_ms, capture_us, vsync_dma_us;
     uint16_t width, height, stride;
     inspection_pixel_format_t format;
-    bool synthetic;
+    bool synthetic, camera_timing_valid;
 } inspection_frame_t;
 
 typedef struct {
@@ -68,8 +68,8 @@ typedef struct {
 } inspection_io_t;
 
 typedef struct {
-    uint32_t sequence, capture_us, preprocess_us, inference_us, cycle_ms;
-    bool available, inference_timed;
+    uint32_t sequence, capture_us, vsync_dma_us, preprocess_us, inference_us, cycle_ms;
+    bool available, camera_timing_valid, inference_timed;
 } inspection_metrics_t;
 
 typedef struct {
@@ -77,7 +77,7 @@ typedef struct {
     uint16_t block_threshold, clear_threshold, allowed_markers;
     uint16_t pass_angle, reject_angle, neutral_angle;
     int32_t min_peak_score;
-    uint32_t score_scale, settle_ms, capture_timeout_ms, storage_timeout_ms, manual_gate_hold_ms;
+    uint32_t score_scale, settle_ms, capture_timeout_ms, storage_timeout_ms, gate_hold_ms;
 } inspection_config_t;
 
 typedef struct {

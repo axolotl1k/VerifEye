@@ -44,7 +44,10 @@
 #define INSPECTION_LIGHT_PERCENT 100U
 #define AUTO_CAPTURE_MIN_LIGHT_PERCENT 50U
 #define BEAM_LIGHT_SETTLE_MS 100U
-#define MANUAL_GATE_HOLD_MS 300U
+#define GATE_PASS_ANGLE 90U
+#define GATE_REJECT_ANGLE 45U
+#define GATE_IDLE_ANGLE GATE_PASS_ANGLE
+#define GATE_HOLD_MS 300U
 
 static servo_t servo;
 static photoresistor_t photoresistor;
@@ -80,12 +83,12 @@ static const inspection_config_t inspection_config = {
 #else
     .allowed_markers = 0U,
 #endif
-    .pass_angle = 135U,
-    .reject_angle = 45U,
-    .neutral_angle = 90U,
+    .pass_angle = GATE_PASS_ANGLE,
+    .reject_angle = GATE_REJECT_ANGLE,
+    .neutral_angle = GATE_IDLE_ANGLE,
     .score_scale = 1000U,
     .settle_ms = BEAM_LIGHT_SETTLE_MS,
-    .manual_gate_hold_ms = MANUAL_GATE_HOLD_MS,
+    .gate_hold_ms = GATE_HOLD_MS,
 #if INFERENCE_LIVE && !defined(INSPECTION_SIMULATION)
     .capture_timeout_ms = 250U,
 #else
@@ -227,6 +230,7 @@ static inspection_result_t store_inspection(const inspection_record_t *record,
     }
 
     const inspection_prediction_t *prediction = &record->prediction;
+    const bool has_score = prediction->valid || record->outcome == INS_REJECT;
     const storage_sort_record_t row = {
         .sequence = record->sequence, .trigger_ms = record->trigger_ms,
         .completed_ms = record->completed_ms,
@@ -234,8 +238,8 @@ static inspection_result_t store_inspection(const inspection_record_t *record,
                            prediction->marker_class : STORAGE_MARKER_UNKNOWN,
         .outcome = record->outcome == INS_PASS ? STORAGE_SORT_PASS :
                    record->outcome == INS_REJECT ? STORAGE_SORT_REJECT : STORAGE_SORT_ERROR,
-        .peak_score = prediction->valid ? prediction->peak_score : 0,
-        .score_scale = prediction->valid ? prediction->score_scale : 0U,
+        .peak_score = has_score ? prediction->peak_score : 0,
+        .score_scale = has_score ? prediction->score_scale : 0U,
         .error_name = record->error == INS_ERR_NONE ? NULL : inspection_error_name(record->error),
     };
     return store_result(storage_append_sort(&row));
@@ -441,7 +445,7 @@ bool app_init(void)
         return false;
     }
 
-    if (!servo_set_angle(&servo, 90U))
+    if (!servo_set_angle(&servo, GATE_IDLE_ANGLE))
     {
         return false;
     }
@@ -479,8 +483,8 @@ bool app_init(void)
     printf(" Photo ADC | status=%-5s check=sample\r\n", adc_ok ? "OK" : "ERROR");
     printf(" USART2    | status=%-5s check=rx_start baud=115200\r\n",
            uart_ok ? "OK" : "ERROR");
-    printf(" Servo     | status=%-5s check=pwm_start target_deg=90\r\n",
-           servo_ok ? "OK" : "ERROR");
+    printf(" Servo     | status=%-5s check=pwm_start target_deg=%u\r\n",
+           servo_ok ? "OK" : "ERROR", GATE_IDLE_ANGLE);
     printf("------------------------------------------------------------\r\n");
     printf(" Bring-up  | status=%s\r\n",
            bring_up_ok ? "OK" : "ERROR");
@@ -502,8 +506,8 @@ bool app_init(void)
 
     platform_button_event_t trigger, mode;
     platform_buttons_init(&trigger, &mode);
-    button_init(&trigger_button, trigger.pressed, trigger.changed_at_ms, 30U);
-    button_init(&mode_button, mode.pressed, mode.changed_at_ms, 30U);
+    button_init(&trigger_button, trigger.pressed, trigger.changed_at_ms, PLATFORM_BUTTON_DEBOUNCE_MS);
+    button_init(&mode_button, mode.pressed, mode.changed_at_ms, PLATFORM_BUTTON_DEBOUNCE_MS);
 
 #ifndef INSPECTION_SIMULATION
 #if INFERENCE_DIAGNOSTIC
@@ -620,7 +624,8 @@ void app_process(uint32_t now_ms)
         .trigger = trigger_pressed,
         .acknowledge = trigger_pressed,
         .toggle_mode = toggle_mode,
-        .stop = mode_button.stable && mode_stop,
+        .stop = (mode_button.stable && mode_stop) ||
+                (mode.completed_press && inspection_active(&inspection)),
         .sensor_raw = sensor_raw,
     };
     if (mode_released) { mode_stop = false; }
@@ -628,7 +633,11 @@ void app_process(uint32_t now_ms)
     const inspection_error_t previous_error = inspection.error;
     const bool previous_mode = inspection.automatic;
     inspection_process(&inspection, &input, now_ms);
-    if (manual_inspection_light && inspection.state == INS_IDLE) { restore_manual_light(); }
+    if (manual_inspection_light && (inspection.state == INS_IDLE ||
+        (inspection.state == INS_FAULT && inspection.error != INS_ERR_CONVEYOR_JAM)))
+    {
+        restore_manual_light();
+    }
     if (inspection.error != previous_error || inspection.automatic != previous_mode)
     {
         printf("[INSPECTION] state=%s mode=%s error=%s\r\n", inspection_state_name(inspection.state),
