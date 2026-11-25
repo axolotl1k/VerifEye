@@ -81,6 +81,8 @@ void Error_Handler(void);
 #define CAM_PWDN_GPIO_Port GPIOC
 #define SERVO_PWM_Pin GPIO_PIN_4
 #define SERVO_PWM_GPIO_Port GPIOB
+#define MOTOR_EN_Pin GPIO_PIN_2
+#define MOTOR_EN_GPIO_Port GPIOG
 
 /* USER CODE BEGIN Private defines */
 

@@ -10,6 +10,7 @@
 #include "platform_adc.h"
 #include "platform_buttons.h"
 #include "platform_leds.h"
+#include "platform_motor.h"
 #include "platform_backlight.h"
 #include "platform_flash.h"
 #include "platform_camera.h"
@@ -38,6 +39,7 @@ storage_result_t app_storage_result;
 uint16_t app_angle, app_adc_value;
 uint8_t app_percent;
 bool app_trigger, app_mode, app_photo_ok, app_echo_ok;
+bool app_motor_enabled;
 char app_uart_line[128], app_uart_output[1024];
 unsigned app_uart_write_calls, app_uart_fail_at;
 bool app_log_write_ok;
@@ -79,6 +81,7 @@ void app_fakes_reset(void)
     app_percent = 0;
     app_trigger = false;
     app_mode = false;
+    app_motor_enabled = false;
     app_photo_ok = true;
     app_echo_ok = true;
     app_uart_line[0] = '\0';
@@ -368,6 +371,11 @@ void platform_leds_set(bool pass,bool busy,bool alarm)
     (void)busy;
     (void)alarm;
     app_led_calls++;
+}
+
+void platform_motor_set_enabled(bool enabled)
+{
+    app_motor_enabled = enabled;
 }
 
 bool w25q64_init(w25q64_t* d, const w25q64_ops_t* io)

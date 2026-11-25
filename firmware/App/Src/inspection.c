@@ -23,9 +23,17 @@ static bool light_off(inspection_t *s, uint32_t now)
     return true;
 }
 
+static void set_motor(inspection_t *s, bool enabled)
+{
+    if (s->motor_running == enabled) { return; }
+    s->io->motor(enabled);
+    s->motor_running = enabled;
+}
+
 static void fault(inspection_t *s, inspection_error_t error, uint32_t now)
 {
     if (s->state == INS_FAULT) { return; }
+    set_motor(s, false);
     s->error = error;
     s->error_pending = true;
     s->gate_watch = false;
@@ -61,7 +69,7 @@ static void update_beam(inspection_t *s, uint16_t raw)
     if (s->beam_known && !s->blocked)
     {
         if (!inspection_active(s)) { s->armed = true; }
-        s->gate_watch = false;
+        if (!s->automatic) { s->gate_watch = false; }
     }
 }
 
@@ -75,6 +83,7 @@ bool inspection_frame_valid(const inspection_frame_t *frame, bool synthetic)
 
 static void start(inspection_t *s, const inspection_input_t *in, uint32_t now)
 {
+    set_motor(s, false);
     uint32_t sequence = s->record.sequence + 1U;
     s->record = (inspection_record_t){.sequence = sequence, .trigger_ms = now,
                                     .prediction.marker_class = UINT8_MAX};
@@ -174,12 +183,15 @@ bool inspection_init(inspection_t *s, const inspection_config_t *config,
                      const inspection_services_t *services, const inspection_io_t *io)
 {
     if (s == NULL || config == NULL || services == NULL || io == NULL ||
-        io->light == NULL || io->gate == NULL || io->store == NULL || io->indicate == NULL ||
+        io->light == NULL || io->gate == NULL || io->motor == NULL ||
+        io->store == NULL || io->indicate == NULL ||
         (services->camera_available && (services->camera_process == NULL ||
          services->capture_request == NULL || services->frame_get == NULL || services->frame_release == NULL)) ||
         (services->inference_available && services->infer == NULL) ||
         config->score_scale == 0U || config->capture_timeout_ms == 0U || config->capture_timeout_ms > 1000U ||
         config->settle_ms > 1000U || config->gate_hold_ms >= JAM_LIMIT_MS ||
+        config->motor_settle_ms > 1000U ||
+        config->motor_release_ms >= JAM_LIMIT_MS - config->gate_hold_ms ||
         config->storage_timeout_ms == 0U || config->storage_timeout_ms > 60000U ||
         config->pass_angle < 45U || config->pass_angle > 135U ||
         config->reject_angle < 45U || config->reject_angle > 135U ||
@@ -196,6 +208,7 @@ bool inspection_init(inspection_t *s, const inspection_config_t *config,
     s->config = *config;
     s->services = services;
     s->io = io;
+    s->io->motor(false);
     s->io->indicate(INS_LED_IDLE);
     return true;
 }
@@ -220,6 +233,7 @@ static void record_metrics(inspection_t *s)
 
 void inspection_process(inspection_t *s, const inspection_input_t *in, uint32_t now)
 {
+    if (in->stop) { fault(s, INS_ERR_STOP, now); }
     if (s->services->camera_process != NULL) { s->services->camera_process(); }
     if (!in->sensor_ok)
     {
@@ -228,8 +242,7 @@ void inspection_process(inspection_t *s, const inspection_input_t *in, uint32_t 
     }
     else if (!in->beam_sample_paused) { update_beam(s, in->sensor_raw); }
 
-    if (in->stop) { fault(s, INS_ERR_STOP, now); }
-    else if (!in->sensor_ok) { fault(s, INS_ERR_SENSOR, now); }
+    if (!in->sensor_ok) { fault(s, INS_ERR_SENSOR, now); }
     else if (!in->beam_sample_paused && s->gate_watch && s->blocked &&
              (uint32_t)(now - s->gate_ms) > JAM_LIMIT_MS)
     {
@@ -247,9 +260,19 @@ void inspection_process(inspection_t *s, const inspection_input_t *in, uint32_t 
         {
             start(s, in, now);
         }
+        else
+        {
+            set_motor(s, s->automatic && s->beam_known && !s->blocked &&
+                         !in->beam_sample_paused && !in->console_busy && in->storage_ready &&
+                         s->config.allowed_markers != 0U &&
+                         s->services->camera_available && s->services->inference_available);
+        }
         break;
     case INS_LIGHT_PREPARE:
-        if ((uint32_t)(now - s->entered_ms) >= s->config.settle_ms)
+    {
+        const uint32_t settle_ms = s->automatic && s->config.motor_settle_ms > s->config.settle_ms
+                                       ? s->config.motor_settle_ms : s->config.settle_ms;
+        if ((uint32_t)(now - s->entered_ms) >= settle_ms)
         {
             if (!s->beam_known)
             {
@@ -263,12 +286,13 @@ void inspection_process(inspection_t *s, const inspection_input_t *in, uint32_t 
                 enter(s, INS_CAPTURE_WAIT, now);
             }
             else if (r != INS_BUSY) { fault(s, INS_ERR_CAMERA, now); }
-            else if ((uint32_t)(now - s->entered_ms) >= s->config.settle_ms + s->config.capture_timeout_ms)
+            else if ((uint32_t)(now - s->entered_ms) >= settle_ms + s->config.capture_timeout_ms)
             {
                 fault(s, INS_ERR_CAPTURE_TIMEOUT, now);
             }
         }
         break;
+    }
     case INS_CAPTURE_WAIT:
         process_capture(s, now);
         break;
@@ -283,7 +307,7 @@ void inspection_process(inspection_t *s, const inspection_input_t *in, uint32_t 
         else
         {
             s->gate_displaced = true;
-            s->gate_watch = s->blocked;
+            s->gate_watch = s->automatic || s->blocked;
             s->gate_ms = now;
             s->record.completed_ms = now;
             s->io->indicate(s->record.outcome == INS_PASS ? INS_LED_PASS : INS_LED_REJECT);
@@ -310,13 +334,24 @@ void inspection_process(inspection_t *s, const inspection_input_t *in, uint32_t 
         break;
     }
     case INS_WAIT_CLEAR:
-        if (!in->beam_sample_paused && s->beam_known && !s->blocked &&
-            (uint32_t)(now - s->gate_ms) >= s->config.gate_hold_ms)
+        if (in->beam_sample_paused || !s->beam_known ||
+            (uint32_t)(now - s->gate_ms) < s->config.gate_hold_ms)
+        {
+            break;
+        }
+        if (s->automatic && !s->motor_running)
+        {
+            set_motor(s, true);
+            s->motor_resumed_ms = now;
+        }
+        if (!s->blocked && (!s->automatic ||
+            (uint32_t)(now - s->motor_resumed_ms) >= s->config.motor_release_ms))
         {
             if (!s->io->gate(s->config.neutral_angle)) { fault(s, INS_ERR_SERVO, now); }
             else
             {
                 s->gate_displaced = false;
+                s->gate_watch = false;
                 s->armed = true;
                 s->io->indicate(INS_LED_IDLE);
                 enter(s, INS_IDLE, now);

@@ -62,6 +62,7 @@ typedef struct {
 typedef struct {
     bool (*light)(uint16_t ambient_raw, bool enabled, uint32_t now_ms);
     bool (*gate)(uint16_t angle);
+    void (*motor)(bool enabled);
     inspection_result_t (*store)(const inspection_record_t *, const inspection_frame_t *);
     void (*indicate)(inspection_led_t);
     uint32_t (*now_ms)(void);
@@ -78,6 +79,7 @@ typedef struct {
     uint16_t pass_angle, reject_angle, neutral_angle;
     int32_t min_peak_score;
     uint32_t score_scale, settle_ms, capture_timeout_ms, storage_timeout_ms, gate_hold_ms;
+    uint32_t motor_settle_ms, motor_release_ms;
 } inspection_config_t;
 
 typedef struct {
@@ -95,10 +97,10 @@ typedef struct {
     inspection_record_t record;
     inspection_frame_t frame;
     inspection_metrics_t metrics;
-    uint32_t entered_ms, gate_ms, completed;
+    uint32_t entered_ms, gate_ms, motor_resumed_ms, completed;
     uint16_t ambient, sensor_raw;
     bool automatic, beam_known, blocked, armed, request_pending, held;
-    bool light_on, gate_watch, gate_displaced, error_pending;
+    bool light_on, gate_watch, gate_displaced, error_pending, motor_running;
 } inspection_t;
 
 bool inspection_init(inspection_t *, const inspection_config_t *,

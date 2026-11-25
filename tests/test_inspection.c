@@ -14,6 +14,7 @@ static inspection_led_t led;
 static unsigned gates, requests, releases, stores, measures, advances;
 static uint16_t angle;
 static bool borrowed, pending, illuminated, gate_ok, light_ok;
+static bool motor_enabled;
 static const uint8_t pixels[8] = {0};
 
 static bool light(uint16_t ambient, bool on, uint32_t now_ms)
@@ -30,10 +31,12 @@ static bool gate(uint16_t target)
     return gate_ok;
 }
 static void indicate(inspection_led_t value) { led = value; }
+static void motor(bool enabled) { motor_enabled = enabled; }
 static void advance(void) { ++advances; }
 
 static inspection_result_t request(void)
 {
+    TEST_ASSERT_FALSE(motor_enabled);
     TEST_ASSERT_FALSE(borrowed);
     TEST_ASSERT_FALSE(pending);
     ++requests;
@@ -95,7 +98,9 @@ static void state_changed(inspection_state_t state, uint32_t now, bool synthetic
     ++state_changes;
 }
 
-static const inspection_io_t io = {.light = light, .gate = gate, .store = store, .indicate = indicate};
+static const inspection_io_t io = {
+    .light = light, .gate = gate, .motor = motor, .store = store, .indicate = indicate,
+};
 
 void setUp(void)
 {
@@ -589,6 +594,62 @@ static void active_inspection_faults_if_storage_is_lost(void)
     TEST_ASSERT_EQUAL(INS_IDLE, fsm.state);
 }
 
+static void auto_motor_waits_for_capture_and_stops_on_jam(void)
+{
+    fsm.config.motor_settle_ms = 100U;
+    fsm.config.gate_hold_ms = 300U;
+    fsm.config.motor_release_ms = 300U;
+    prediction.marker_class = 7U;
+
+    input.toggle_mode = true;
+    tick(0U);
+    TEST_ASSERT_TRUE(motor_enabled);
+    input.sensor_raw = 600U;
+    tick(10U);
+    TEST_ASSERT_FALSE(motor_enabled);
+    tick(109U);
+    TEST_ASSERT_EQUAL_UINT(0U, requests);
+    tick(110U);
+    tick(111U);
+    tick(112U);
+    tick(113U);
+    tick(114U);
+    TEST_ASSERT_EQUAL(INS_WAIT_CLEAR, fsm.state);
+    tick(412U);
+    TEST_ASSERT_FALSE(motor_enabled);
+    tick(413U);
+    TEST_ASSERT_TRUE(motor_enabled);
+    TEST_ASSERT_EQUAL_UINT16(45U, angle);
+
+    tick(2614U);
+    TEST_ASSERT_EQUAL(INS_ERR_CONVEYOR_JAM, fsm.error);
+    TEST_ASSERT_FALSE(motor_enabled);
+}
+
+static void auto_motor_requires_readiness_and_stays_off_until_stop_is_acknowledged(void)
+{
+    input.storage_ready = false;
+    input.toggle_mode = true;
+    tick(0U);
+    TEST_ASSERT_FALSE(motor_enabled);
+    input.storage_ready = true;
+    tick(1U);
+    TEST_ASSERT_TRUE(motor_enabled);
+    input.stop = true;
+    tick(2U);
+    TEST_ASSERT_EQUAL(INS_ERR_STOP, fsm.error);
+    TEST_ASSERT_FALSE(motor_enabled);
+    input.stop = false;
+    tick(3U);
+    TEST_ASSERT_FALSE(motor_enabled);
+    input.acknowledge = true;
+    tick(4U);
+    TEST_ASSERT_EQUAL(INS_IDLE, fsm.state);
+    TEST_ASSERT_FALSE(motor_enabled);
+    tick(5U);
+    TEST_ASSERT_TRUE(motor_enabled);
+}
+
 int main(void)
 {
     UNITY_BEGIN();
@@ -606,5 +667,7 @@ int main(void)
     RUN_TEST(invalid_frames_are_returned_without_use);
     RUN_TEST(untrusted_predictions_never_move_the_gate);
     RUN_TEST(active_inspection_faults_if_storage_is_lost);
+    RUN_TEST(auto_motor_waits_for_capture_and_stops_on_jam);
+    RUN_TEST(auto_motor_requires_readiness_and_stays_off_until_stop_is_acknowledged);
     return UNITY_END();
 }

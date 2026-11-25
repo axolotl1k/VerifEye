@@ -385,6 +385,7 @@ static void command_gate(char *args)
         reply(usage);
     }
     else if (*storage_status != STORAGE_OK || inspection->state == INS_FAULT) { reply("gate: FAULT\r\n"); }
+    else if (inspection->automatic) { reply("gate: requires MANUAL\r\n"); }
     else if (inspection->beam_known && inspection->blocked) { reply("gate: BUSY\r\n"); }
     else if (!set_gate((uint16_t)angle)) { reply("gate: IO_ERROR\r\n"); }
 }
@@ -442,7 +443,7 @@ static void command_status(const char *args)
     char line[STORAGE_PATH_CAPACITY + 240U];
     (void)snprintf(line, sizeof(line),
                    "status: littlefs=%s mounted=%u read_only=%u cwd=%s\r\n"
-                   "inspection=%s mode=%s error=%s raw=%u beam=%s camera=%s inference=%s\r\n",
+                   "inspection=%s mode=%s error=%s raw=%u beam=%s camera=%s inference=%s motor=%s\r\n",
                    storage_result_text(*storage_status), (unsigned)platform_storage_mounted(),
                    (unsigned)platform_storage_read_only(), current_dir,
                    inspection_state_name(inspection->state), inspection->automatic ? "AUTO" : "MANUAL",
@@ -452,7 +453,8 @@ static void command_status(const char *args)
                    inspection->services->simulation ? "SIMULATED" :
                        inspection->services->camera_available ? "READY" : "UNAVAILABLE",
                    inspection->services->simulation ? "SIMULATED" :
-                       inspection->services->inference_available ? "READY" : "UNAVAILABLE");
+                       inspection->services->inference_available ? "READY" : "UNAVAILABLE",
+                   inspection->motor_running ? "ON" : "OFF");
     reply(line);
 }
 

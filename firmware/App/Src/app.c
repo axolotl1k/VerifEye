@@ -24,6 +24,7 @@
 #include "platform_adc.h"
 #include "platform_buttons.h"
 #include "platform_leds.h"
+#include "platform_motor.h"
 #include "platform_backlight.h"
 #include "platform_flash.h"
 #include "platform_camera.h"
@@ -48,6 +49,8 @@
 #define GATE_REJECT_ANGLE 45U
 #define GATE_IDLE_ANGLE GATE_PASS_ANGLE
 #define GATE_HOLD_MS 300U
+#define MOTOR_SETTLE_MS 100U
+#define MOTOR_RELEASE_MS 300U
 
 static servo_t servo;
 static photoresistor_t photoresistor;
@@ -89,6 +92,8 @@ static const inspection_config_t inspection_config = {
     .score_scale = 1000U,
     .settle_ms = BEAM_LIGHT_SETTLE_MS,
     .gate_hold_ms = GATE_HOLD_MS,
+    .motor_settle_ms = MOTOR_SETTLE_MS,
+    .motor_release_ms = MOTOR_RELEASE_MS,
 #if INFERENCE_LIVE && !defined(INSPECTION_SIMULATION)
     .capture_timeout_ms = 250U,
 #else
@@ -248,6 +253,7 @@ static inspection_result_t store_inspection(const inspection_record_t *record,
 static const inspection_io_t inspection_io = {
     .light = inspection_light,
     .gate = set_gate,
+    .motor = platform_motor_set_enabled,
     .store = store_inspection,
     .indicate = inspection_led,
 #if INFERENCE_LIVE && !defined(INSPECTION_SIMULATION)

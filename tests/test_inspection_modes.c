@@ -30,6 +30,7 @@ static void run_first_sort(void)
     for (uint32_t now = 150U; now <= 154U; ++now) { app_process(now); }
     TEST_ASSERT_EQUAL_UINT(1U, app_sort_writes);
     TEST_ASSERT_EQUAL_UINT16(45U, app_angle);
+    TEST_ASSERT_FALSE(app_motor_enabled);
 }
 
 static void manual_trigger_sorts_once_and_restores_preview_light(void)
@@ -91,10 +92,13 @@ static void auto_checks_beam_only_after_normal_light_returns(void)
     app_button_edge(true, false, 51U);
     app_process(81U);
     TEST_ASSERT_EQUAL_UINT8(100U, app_percent);
+    TEST_ASSERT_FALSE(app_motor_enabled);
     app_process(181U);
+    TEST_ASSERT_TRUE(app_motor_enabled);
 
     app_adc_value = 4095U;
     app_process(183U);
+    TEST_ASSERT_FALSE(app_motor_enabled);
     TEST_ASSERT_EQUAL_UINT8(69U, app_percent);
 
     app_adc_value = 1400U;
@@ -114,11 +118,18 @@ static void auto_checks_beam_only_after_normal_light_returns(void)
     app_adc_value = 4095U;
     app_process(384U);
     TEST_ASSERT_EQUAL_UINT16(45U, app_angle);
-    app_adc_value = 1600U;
-    app_process(386U);
-    TEST_ASSERT_EQUAL_UINT16(45U, app_angle);
+    app_process(585U);
+    TEST_ASSERT_FALSE(app_motor_enabled);
     app_process(586U);
+    TEST_ASSERT_TRUE(app_motor_enabled);
+    TEST_ASSERT_EQUAL_UINT16(45U, app_angle);
+    app_adc_value = 1600U;
+    app_process(588U);
+    app_process(885U);
+    TEST_ASSERT_EQUAL_UINT16(45U, app_angle);
+    app_process(886U);
     TEST_ASSERT_EQUAL_UINT16(90U, app_angle);
+    TEST_ASSERT_TRUE(app_motor_enabled);
     TEST_ASSERT_EQUAL_UINT8(100U, app_percent);
     TEST_ASSERT_EQUAL_UINT(1U, app_sort_writes);
 }
