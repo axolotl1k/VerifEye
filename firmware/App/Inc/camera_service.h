@@ -68,6 +68,7 @@ extern volatile camera_debug_t g_camera_debug;
 /* Foreground only. Init after camera power-on/self-test; idempotent unless FAILED.
  * Init/mode changes block; capture/process do not wait for a frame. */
 ve_result_t camera_service_init(void);
+ve_result_t camera_service_reinitialize(void);
 void camera_service_process(void);
 /* Mode/reinit commands block while idle/failed, outside the capture poll. */
 void camera_diagnostic_process(void);

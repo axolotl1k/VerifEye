@@ -11,7 +11,7 @@ typedef enum {
 
 typedef enum {
     INS_IDLE, INS_LIGHT_PREPARE, INS_CAPTURE_WAIT, INS_INFER,
-    INS_SORT, INS_LOG, INS_WAIT_CLEAR, INS_FAULT
+    INS_SORT, INS_LOG, INS_WAIT_CLEAR, INS_FAULT, INS_CAMERA_RECOVER
 } inspection_state_t;
 
 typedef enum {
@@ -47,6 +47,7 @@ typedef struct {
     inspection_result_t (*capture_request)(void);
     inspection_result_t (*frame_get)(inspection_frame_t *);
     inspection_result_t (*frame_release)(uint32_t sequence);
+    inspection_result_t (*recover_camera)(void);
     inspection_result_t (*infer)(const inspection_frame_t *, inspection_prediction_t *);
     void (*state_changed)(inspection_state_t stage, uint32_t now_ms, bool synthetic);
     void (*inference_finished)(uint32_t now_ms, uint32_t duration_us, bool synthetic);
@@ -100,7 +101,7 @@ typedef struct {
     uint32_t entered_ms, gate_ms, motor_resumed_ms, completed;
     uint16_t ambient, sensor_raw;
     bool automatic, beam_known, blocked, armed, request_pending, held;
-    bool light_on, gate_watch, gate_displaced, error_pending, motor_running;
+    bool light_on, gate_watch, gate_displaced, error_pending, motor_running, camera_retried;
 } inspection_t;
 
 bool inspection_motion_config_valid(const inspection_config_t *);

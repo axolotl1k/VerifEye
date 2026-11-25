@@ -6,16 +6,19 @@ static inspection_config_t config;
 static inspection_services_t services;
 static inspection_input_t input;
 static inspection_result_t request_result, get_result, release_result, infer_result, store_result;
+static inspection_result_t recovery_result;
 static inspection_prediction_t prediction;
 static inspection_frame_t next_frame;
 static unsigned state_changes;
 static inspection_record_t latest;
 static inspection_led_t led;
 static unsigned gates, requests, releases, stores, measures, advances;
+static unsigned recoveries;
 static uint16_t angle;
 static bool borrowed, pending, illuminated, gate_ok, light_ok;
 static bool motor_enabled;
-static const uint8_t pixels[8] = {0};
+static const uint8_t pixels[8] = {0x20U, 0U, 0x21U, 0U, 0x20U, 0U, 0x20U, 0U};
+static const uint8_t uniform_pixels[8] = {0x20U, 0U, 0x20U, 0U, 0x20U, 0U, 0x20U, 0U};
 
 static bool light(uint16_t ambient, bool on, uint32_t now_ms)
 {
@@ -62,6 +65,15 @@ static inspection_result_t release(uint32_t sequence)
     if (release_result == INS_OK) { borrowed = false; }
     return release_result;
 }
+static inspection_result_t recover_camera(void)
+{
+    TEST_ASSERT_FALSE(borrowed);
+    TEST_ASSERT_FALSE(motor_enabled);
+    TEST_ASSERT_TRUE(illuminated);
+    ++recoveries;
+    return recovery_result;
+}
+
 static inspection_result_t infer(const inspection_frame_t *frame, inspection_prediction_t *out)
 {
     TEST_ASSERT_TRUE(borrowed);
@@ -114,7 +126,8 @@ void setUp(void)
     services = (inspection_services_t){
         .camera_available = true, .inference_available = true, .simulation = true,
         .camera_process = advance, .capture_request = request, .frame_get = get,
-        .frame_release = release, .infer = infer, .inference_finished = measure,
+        .frame_release = release, .recover_camera = recover_camera, .infer = infer,
+        .inference_finished = measure,
         .state_changed = state_changed,
     };
     input = (inspection_input_t){.sensor_ok = true, .storage_ready = true, .sensor_raw = 2000U};
@@ -129,6 +142,8 @@ void setUp(void)
     latest = (inspection_record_t){0};
     state_changes = 0U;
     request_result = get_result = release_result = infer_result = store_result = INS_OK;
+    recovery_result = INS_OK;
+    recoveries = 0U;
     gates = requests = releases = stores = measures = advances = 0U;
     angle = 0U;
     borrowed = pending = illuminated = false;
@@ -650,6 +665,74 @@ static void auto_motor_requires_readiness_and_stays_off_until_stop_is_acknowledg
     TEST_ASSERT_TRUE(motor_enabled);
 }
 
+static void start_auto_with_uniform_frame(void)
+{
+    next_frame.pixels = uniform_pixels;
+    input.toggle_mode = true;
+    tick(0U);
+    TEST_ASSERT_TRUE(motor_enabled);
+    input.sensor_raw = 800U;
+    tick(1U);
+    tick(11U);
+    tick(12U);
+    TEST_ASSERT_EQUAL(INS_CAMERA_RECOVER, fsm.state);
+    TEST_ASSERT_FALSE(motor_enabled);
+    TEST_ASSERT_TRUE(illuminated);
+    TEST_ASSERT_EQUAL_UINT(0U, measures);
+    TEST_ASSERT_EQUAL_UINT(0U, gates);
+}
+
+static void uniform_frame_is_discarded_then_retried_after_recovery(void)
+{
+    start_auto_with_uniform_frame();
+    tick(13U);
+    TEST_ASSERT_EQUAL_UINT(1U, recoveries);
+    TEST_ASSERT_EQUAL_UINT(1U, releases);
+    TEST_ASSERT_EQUAL(INS_LIGHT_PREPARE, fsm.state);
+    next_frame.pixels = pixels;
+    tick(23U);
+    tick(24U);
+    tick(25U);
+    tick(26U);
+    tick(27U);
+    TEST_ASSERT_EQUAL(INS_WAIT_CLEAR, fsm.state);
+    TEST_ASSERT_EQUAL_UINT(2U, requests);
+    TEST_ASSERT_EQUAL_UINT(1U, recoveries);
+    TEST_ASSERT_EQUAL_UINT(1U, measures);
+    TEST_ASSERT_EQUAL(INS_PASS, latest.outcome);
+    TEST_ASSERT_FALSE(motor_enabled);
+}
+
+static void second_uniform_frame_raises_camera_fault_and_keeps_motor_stopped(void)
+{
+    start_auto_with_uniform_frame();
+    tick(13U);
+    tick(23U);
+    tick(24U);
+    TEST_ASSERT_EQUAL(INS_FAULT, fsm.state);
+    TEST_ASSERT_EQUAL(INS_ERR_CAMERA, fsm.error);
+    tick(25U);
+    TEST_ASSERT_EQUAL_UINT(1U, recoveries);
+    TEST_ASSERT_EQUAL_UINT(2U, releases);
+    TEST_ASSERT_EQUAL_UINT(0U, measures);
+    TEST_ASSERT_EQUAL_UINT(0U, gates);
+    TEST_ASSERT_FALSE(motor_enabled);
+    TEST_ASSERT_EQUAL(INS_ERROR, latest.outcome);
+}
+
+static void failed_camera_recovery_does_not_try_to_capture_again(void)
+{
+    start_auto_with_uniform_frame();
+    recovery_result = INS_IO;
+    tick(13U);
+    TEST_ASSERT_EQUAL(INS_ERR_CAMERA, fsm.error);
+    tick(24U);
+    TEST_ASSERT_EQUAL_UINT(1U, recoveries);
+    TEST_ASSERT_EQUAL_UINT(1U, requests);
+    TEST_ASSERT_FALSE(motor_enabled);
+    TEST_ASSERT_FALSE(illuminated);
+}
+
 int main(void)
 {
     UNITY_BEGIN();
@@ -669,5 +752,8 @@ int main(void)
     RUN_TEST(active_inspection_faults_if_storage_is_lost);
     RUN_TEST(auto_motor_waits_for_capture_and_stops_on_jam);
     RUN_TEST(auto_motor_requires_readiness_and_stays_off_until_stop_is_acknowledged);
+    RUN_TEST(uniform_frame_is_discarded_then_retried_after_recovery);
+    RUN_TEST(second_uniform_frame_raises_camera_fault_and_keeps_motor_stopped);
+    RUN_TEST(failed_camera_recovery_does_not_try_to_capture_again);
     return UNITY_END();
 }

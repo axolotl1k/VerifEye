@@ -112,6 +112,13 @@ ve_result_t camera_service_init(void)
     return VE_OK;
 }
 
+ve_result_t camera_service_reinitialize(void)
+{
+    if (state == CAMERA_CAPTURING || state == CAMERA_FRAME_READY) return VE_BUSY;
+    initialized = false;
+    return camera_service_init();
+}
+
 static bool report_complete(const platform_camera_report_t *report)
 {
     return report->generation == generation &&
@@ -273,7 +280,7 @@ void camera_diagnostic_process(void)
             case CAMERA_DEBUG_SCENE:
                 command_result = camera_service_set_color_bars(false); break;
             case CAMERA_DEBUG_REINITIALIZE:
-                command_result = camera_service_init(); break;
+                command_result = camera_service_reinitialize(); break;
             default: break;
         }
         g_camera_debug.command_result = command_result;

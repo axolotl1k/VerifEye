@@ -81,6 +81,22 @@ bool inspection_frame_valid(const inspection_frame_t *frame, bool synthetic)
            frame->format == INS_RGB565_LE && frame->synthetic == synthetic;
 }
 
+static bool frame_uniform(const inspection_frame_t *frame)
+{
+    const uint8_t low = frame->pixels[0];
+    const uint8_t high = frame->pixels[1];
+    const size_t row_bytes = 2U * frame->width;
+    for (size_t y = 0; y < frame->height; ++y)
+    {
+        const uint8_t *row = frame->pixels + y * frame->stride;
+        for (size_t x = 0; x < row_bytes; x += 2U)
+        {
+            if (row[x] != low || row[x + 1U] != high) { return false; }
+        }
+    }
+    return true;
+}
+
 static void start(inspection_t *s, const inspection_input_t *in, uint32_t now)
 {
     set_motor(s, false);
@@ -89,6 +105,7 @@ static void start(inspection_t *s, const inspection_input_t *in, uint32_t now)
                                     .prediction.marker_class = UINT8_MAX};
     s->frame = (inspection_frame_t){0};
     s->armed = false;
+    s->camera_retried = false;
     if (!s->services->camera_available) { fault(s, INS_ERR_CAMERA_UNAVAILABLE, now); }
     else if (!s->services->inference_available) { fault(s, INS_ERR_INFERENCE_UNAVAILABLE, now); }
     else if (!in->storage_ready) { fault(s, INS_ERR_STORAGE, now); }
@@ -144,6 +161,11 @@ static void process_capture(inspection_t *s, uint32_t now)
         s->held = true;
         if (elapsed > s->config.capture_timeout_ms) { fault(s, INS_ERR_CAPTURE_TIMEOUT, now); }
         else if (!inspection_frame_valid(&s->frame, s->services->simulation)) { fault(s, INS_ERR_CAMERA, now); }
+        else if (frame_uniform(&s->frame))
+        {
+            if (s->camera_retried || s->services->recover_camera == NULL) { fault(s, INS_ERR_CAMERA, now); }
+            else { enter(s, INS_CAMERA_RECOVER, now); }
+        }
         else if (!light_off(s, now)) { fault(s, INS_ERR_LIGHT, now); }
         else { enter(s, INS_INFER, now); }
     }
@@ -156,6 +178,16 @@ static void process_capture(inspection_t *s, uint32_t now)
     {
         fault(s, INS_ERR_CAPTURE_TIMEOUT, now);
     }
+}
+
+static void recover_camera(inspection_t *s, uint32_t now)
+{
+    if (!release_frame(s)) { fault(s, INS_ERR_RELEASE, now); return; }
+    s->camera_retried = true;
+    const inspection_result_t result = s->services->recover_camera();
+    const uint32_t finished = s->io->now_ms == NULL ? now : s->io->now_ms();
+    if (result != INS_OK) { fault(s, INS_ERR_CAMERA, finished); }
+    else { enter(s, INS_LIGHT_PREPARE, finished); }
 }
 
 static void process_inference(inspection_t *s, uint32_t now)
@@ -301,6 +333,9 @@ void inspection_process(inspection_t *s, const inspection_input_t *in, uint32_t 
     case INS_CAPTURE_WAIT:
         process_capture(s, now);
         break;
+    case INS_CAMERA_RECOVER:
+        recover_camera(s, now);
+        break;
     case INS_INFER:
         process_inference(s, now);
         break;
@@ -381,7 +416,8 @@ bool inspection_quiescent(const inspection_t *s)
 const char *inspection_state_name(inspection_state_t state)
 {
     static const char *const names[] = {
-        "IDLE", "LIGHT_PREPARE", "CAPTURE_WAIT", "INFER", "SORT", "LOG", "WAIT_CLEAR", "FAULT"
+        "IDLE", "LIGHT_PREPARE", "CAPTURE_WAIT", "INFER", "SORT", "LOG", "WAIT_CLEAR", "FAULT",
+        "CAMERA_RECOVER"
     };
     return (unsigned)state < sizeof(names) / sizeof(names[0]) ? names[state] : "UNKNOWN";
 }

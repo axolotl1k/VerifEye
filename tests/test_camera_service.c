@@ -332,10 +332,15 @@ static void test_debug_mailbox_deliberate_capture_release_and_modes(void)
     TEST_ASSERT_EQUAL_UINT32(1, g_camera_debug.color_bars);
     command(CAMERA_DEBUG_SCENE);
     TEST_ASSERT_EQUAL_UINT32(0, g_camera_debug.color_bars);
+    const unsigned writes = camera_sensor_fake.writes;
     command(CAMERA_DEBUG_REINITIALIZE);
+    TEST_ASSERT_EQUAL(VE_OK, g_camera_debug.command_result);
+    TEST_ASSERT_GREATER_THAN_UINT(writes, camera_sensor_fake.writes);
     command(123);
     TEST_ASSERT_EQUAL(VE_INVALID, g_camera_debug.command_result);
     command(CAMERA_DEBUG_CAPTURE);
+    command(CAMERA_DEBUG_REINITIALIZE);
+    TEST_ASSERT_EQUAL(VE_BUSY, g_camera_debug.command_result);
     command(CAMERA_DEBUG_CAPTURE);
     TEST_ASSERT_EQUAL(VE_BUSY, g_camera_debug.command_result);
     complete();

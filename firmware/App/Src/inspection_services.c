@@ -55,6 +55,15 @@ static inspection_result_t release_frame(uint32_t sequence)
     return capture_result(result);
 }
 
+static inspection_result_t recover_camera(void)
+{
+    const ve_result_t result = camera_service_reinitialize();
+    printf("[CAMERA] recovery reason=UNIFORM_FRAME result=%u sensor_error=%lu\r\n",
+           (unsigned)result, (unsigned long)g_camera_debug.sensor_error);
+    fflush(stdout);
+    return capture_result(result);
+}
+
 static inspection_result_t infer(const inspection_frame_t *frame, inspection_prediction_t *prediction)
 {
     if (borrowed.data == NULL || borrowed.data != frame->pixels || borrowed.sequence != frame->sequence)
@@ -99,7 +108,7 @@ const inspection_services_t *inspection_live_services_init(bool camera_ready, bo
     live_services = (inspection_services_t){
         .camera_available = camera_ready, .inference_available = inference_ready,
         .camera_process = camera_service_process, .capture_request = request_capture,
-        .frame_get = get_frame, .frame_release = release_frame, .infer = infer,
+        .frame_get = get_frame, .frame_release = release_frame, .recover_camera = recover_camera, .infer = infer,
     };
     borrowed = (ve_frame_t){0};
     return &live_services;
