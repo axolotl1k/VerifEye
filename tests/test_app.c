@@ -1,6 +1,7 @@
 #include "unity.h"
 #include "app.h"
 #include "console.h"
+#include "measurements.h"
 #include "app_fakes.h"
 #include <string.h>
 void setUp(void) { app_fakes_reset(); }
@@ -12,6 +13,35 @@ void tearDown(void)
 static void expect_log(const char* text)
 {
     TEST_ASSERT_NOT_NULL_MESSAGE(strstr(app_log, text), text);
+}
+
+static void test_measurement_window_reports_wraparound_and_reaction(void)
+{
+    TEST_ASSERT_TRUE(app_init());
+    strcpy(app_uart_line, "measure start S3");
+    console_process();
+    expect_log("MEASURE BEGIN scenario=S3 clock_hz=1000000");
+    TEST_ASSERT_TRUE(measurements_active());
+
+    app_perf_cycles = UINT32_MAX - 999U;
+    app_perf_ms = 100U;
+    (void)measurements_loop_start(app_perf_ms);
+    (void)measurements_adc_start(app_perf_ms);
+    app_perf_cycles = 3000U;
+    app_perf_ms = 104U;
+    (void)measurements_loop_start(app_perf_ms);
+    (void)measurements_adc_start(app_perf_ms);
+    measurements_reaction(MEASURE_STOP, 100U, UINT32_MAX - 999U);
+
+    strcpy(app_uart_line, "measure stop");
+    console_process();
+    TEST_ASSERT_FALSE(measurements_active());
+    expect_log("adc_missed_slots=1");
+    expect_log("name=loop_period n=1 min_us=4000 avg_us=4000 max_us=4000");
+    expect_log("name=adc_abs_jitter n=1 min_us=2000 avg_us=2000 max_us=2000");
+    expect_log("name=stop_response n=1 min_us=4000 avg_us=4000 max_us=4000");
+    expect_log("name=stop_systick n=1 min_us=4000 avg_us=4000 max_us=4000");
+    expect_log("MEASURE END scenario=S3");
 }
 
 static void test_app_initializes_and_reports_verified_checks(void)
@@ -768,6 +798,7 @@ static void test_camera_terminal_reports_once_per_sequence(void)
 int main(void)
 {
     UNITY_BEGIN();
+    RUN_TEST(test_measurement_window_reports_wraparound_and_reaction);
     RUN_TEST(test_app_initializes_and_reports_verified_checks);
     RUN_TEST(test_app_rejects_failed_initialization);
     RUN_TEST(test_app_reports_device_errors_without_stopping_other_checks);

@@ -32,6 +32,7 @@ def main():
             "tests/test_flash.c", "tests/support/fake_flash.c"],
         "app": ["firmware/Devices/Src/button.c", "firmware/App/Src/app.c",
                 "firmware/App/Src/console.c", "firmware/App/Src/inspection.c",
+                "firmware/App/Src/measurements.c",
                 "firmware/App/Src/inspection_services.c",
                 "tests/test_app.c", "tests/support/app_fakes.c"],
         "inspection": ["firmware/App/Src/inspection.c", "tests/test_inspection.c"],
@@ -65,7 +66,8 @@ def main():
             obj = build / group / Path(source).with_suffix(".o")
             obj.parent.mkdir(parents=True, exist_ok=True)
             extra = []
-            if source in ("firmware/App/Src/app.c", "firmware/App/Src/console.c"):
+            if source in ("firmware/App/Src/app.c", "firmware/App/Src/console.c",
+                          "firmware/App/Src/measurements.c"):
                 extra += ["-include", "tests/support/app_stdio.h"]
             if group in ("app", "app_bars"):
                 extra += [f"-DCAMERA_DIAGNOSTIC_COLOR_BARS={int(group == 'app_bars')}"]

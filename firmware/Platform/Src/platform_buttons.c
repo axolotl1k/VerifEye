@@ -1,4 +1,5 @@
 #include "platform_buttons.h"
+#include "platform_perf.h"
 #include "main.h"
 
 static volatile platform_button_event_t trigger_event;
@@ -13,9 +14,12 @@ static void capture(volatile platform_button_event_t *event,
     if (!pressed && event->pressed && now - event->changed_at_ms >= PLATFORM_BUTTON_DEBOUNCE_MS)
     {
         event->completed_press = true;
+        event->completed_press_at_ms = event->changed_at_ms;
+        event->completed_press_at_cycles = event->changed_at_cycles;
     }
     event->pressed = pressed;
     event->changed_at_ms = now;
+    event->changed_at_cycles = platform_perf_cycles();
     event->changed = true;
 }
 

@@ -1,6 +1,7 @@
 #include "app.h"
 #include "console.h"
 #include "inspection.h"
+#include "measurements.h"
 #include "storage.h"
 #ifndef INSPECTION_SIMULATION
 #if INFERENCE_DIAGNOSTIC
@@ -70,6 +71,9 @@ static button_t mode_button;
 static storage_result_t storage_state;
 static inspection_t inspection;
 static uint32_t last_adc_ms, mode_pressed_ms, beam_light_started_ms, beam_light_restored_ms;
+static uint32_t adc_sample_cycles, trigger_edge_cycles, mode_edge_cycles;
+static uint32_t mode_press_ms, mode_press_cycles, stop_press_ms, stop_press_cycles;
+static bool stop_measure_pending;
 static uint16_t sensor_raw;
 static bool sensor_sampled, sensor_ok, mode_stop;
 static bool manual_inspection_light, beam_light_settling;
@@ -206,6 +210,11 @@ static void inspection_led(inspection_led_t led)
 {
     platform_leds_set(led == INS_LED_PASS, led == INS_LED_BUSY,
                       led == INS_LED_REJECT || led == INS_LED_FAULT || storage_state != STORAGE_OK);
+    if (led == INS_LED_FAULT && stop_measure_pending)
+    {
+        measurements_reaction(MEASURE_STOP, stop_press_ms, stop_press_cycles);
+        stop_measure_pending = false;
+    }
 }
 
 static inspection_result_t store_result(storage_result_t result)
@@ -223,6 +232,7 @@ static inspection_result_t store_result(storage_result_t result)
 static inspection_result_t store_inspection(const inspection_record_t *record,
                                              const inspection_frame_t *frame)
 {
+    const uint32_t started = measurements_mark();
     if (frame != NULL && record->outcome == INS_REJECT)
     {
         const storage_rgb565_frame_t defect = {
@@ -231,7 +241,11 @@ static inspection_result_t store_inspection(const inspection_record_t *record,
             .stride = frame->stride,
         };
         storage_result_t status = storage_save_defect(&defect);
-        if (status != STORAGE_OK) { return store_result(status); }
+        if (status != STORAGE_OK)
+        {
+            measurements_record(MEASURE_FLASH, measurements_mark() - started);
+            return store_result(status);
+        }
     }
 
     const inspection_prediction_t *prediction = &record->prediction;
@@ -247,7 +261,9 @@ static inspection_result_t store_inspection(const inspection_record_t *record,
         .score_scale = has_score ? prediction->score_scale : 0U,
         .error_name = record->error == INS_ERR_NONE ? NULL : inspection_error_name(record->error),
     };
-    return store_result(storage_append_sort(&row));
+    const storage_result_t status = storage_append_sort(&row);
+    measurements_record(MEASURE_FLASH, measurements_mark() - started);
+    return store_result(status);
 }
 
 static const inspection_io_t inspection_io = {
@@ -551,6 +567,9 @@ bool app_init(void)
     sensor_raw = 0U;
     mode_stop = mode.pressed;
     mode_pressed_ms = mode.changed_at_ms;
+    mode_press_ms = mode.changed_at_ms;
+    mode_press_cycles = mode.changed_at_cycles;
+    stop_measure_pending = false;
     const bool inspection_ok = inspection_init(&inspection, &inspection_config,
                                                services, &inspection_io);
     if (inspection_ok)
@@ -562,12 +581,14 @@ bool app_init(void)
 
 void app_process(uint32_t now_ms)
 {
+    uint32_t section_started = measurements_loop_start(now_ms);
 #ifndef INSPECTION_SIMULATION
     camera_diagnostic_poll();
 #if INFERENCE_LIVE
     model_check_process(now_ms);
 #endif
 #endif
+    (void)measurements_task_end(MEASURE_DIAGNOSTICS, section_started);
 
     if (beam_light_settling && (uint32_t)(now_ms - beam_light_started_ms) >= BEAM_LIGHT_SETTLE_MS)
     {
@@ -588,23 +609,40 @@ void app_process(uint32_t now_ms)
     }
     if (!sensor_sampled || (uint32_t)(now_ms - last_adc_ms) >= 2U)
     {
+        const uint32_t started = measurements_adc_start(now_ms);
         uint16_t voltage_mv;
         sensor_ok = photoresistor_read(&photoresistor, &sensor_raw, &voltage_mv) && sensor_raw <= 4095U;
+        adc_sample_cycles = measurements_task_end(MEASURE_ADC, started);
         sensor_sampled = true;
         last_adc_ms = now_ms;
     }
 
+    section_started = measurements_mark();
     platform_button_event_t trigger, mode;
     platform_buttons_take_events(&trigger, &mode);
-    if (trigger.changed) { button_on_edge(&trigger_button, trigger.pressed, trigger.changed_at_ms); }
-    if (mode.changed) { button_on_edge(&mode_button, mode.pressed, mode.changed_at_ms); }
+    if (trigger.changed)
+    {
+        button_on_edge(&trigger_button, trigger.pressed, trigger.changed_at_ms);
+        trigger_edge_cycles = trigger.changed_at_cycles;
+    }
+    if (mode.changed)
+    {
+        button_on_edge(&mode_button, mode.pressed, mode.changed_at_ms);
+        mode_edge_cycles = mode.changed_at_cycles;
+    }
 
     const bool trigger_pressed = button_process(&trigger_button, now_ms);
+    if (trigger_pressed)
+    {
+        measurements_reaction(MEASURE_TRIGGER, trigger_button.changed_at_ms, trigger_edge_cycles);
+    }
     const bool mode_was_pressed = mode_button.stable;
     const bool mode_pressed = button_process(&mode_button, now_ms);
     if (mode_pressed)
     {
         mode_pressed_ms = now_ms;
+        mode_press_ms = mode_button.changed_at_ms;
+        mode_press_cycles = mode_edge_cycles;
         mode_stop = inspection_active(&inspection);
     }
     if (mode_button.stable && (uint32_t)(now_ms - mode_pressed_ms) >= 800U) { mode_stop = true; }
@@ -638,7 +676,24 @@ void app_process(uint32_t now_ms)
 
     const inspection_error_t previous_error = inspection.error;
     const bool previous_mode = inspection.automatic;
+    const inspection_state_t previous_state = inspection.state;
+    if (input.stop && previous_state != INS_FAULT && measurements_active())
+    {
+        const bool completed = mode.completed_press;
+        stop_press_ms = completed ? mode.completed_press_at_ms : mode_press_ms;
+        stop_press_cycles = completed ? mode.completed_press_at_cycles : mode_press_cycles;
+        stop_measure_pending = true;
+    }
+    section_started = measurements_task_end(MEASURE_BUTTONS, section_started);
     inspection_process(&inspection, &input, now_ms);
+    if (inspection.automatic && previous_state == INS_IDLE && inspection.state == INS_LIGHT_PREPARE)
+    {
+        measurements_reaction(MEASURE_BEAM_SAMPLE, last_adc_ms, adc_sample_cycles);
+    }
+    if (previous_state == INS_WAIT_CLEAR && inspection.state == INS_IDLE)
+    {
+        measurements_cycle_complete(inspection.record.trigger_ms);
+    }
     if (manual_inspection_light && (inspection.state == INS_IDLE ||
         (inspection.state == INS_FAULT && inspection.error != INS_ERR_CONVEYOR_JAM)))
     {
@@ -652,6 +707,8 @@ void app_process(uint32_t now_ms)
     }
 
     storage_result_t previous_storage = storage_state;
+    section_started = measurements_task_end(MEASURE_FSM, section_started);
     console_process();
+    (void)measurements_task_end(MEASURE_CLI, section_started);
     if (inspection.state == INS_IDLE && previous_storage != storage_state) { inspection_led(INS_LED_IDLE); }
 }

@@ -26,6 +26,9 @@ C_INCLUDES += -IThirdParty/littlefs
 OWN_OBJECTS := $(addprefix $(BUILD_DIR)/,$(notdir $(OWN_C_SOURCES:.c=.o)))
 $(OWN_OBJECTS): private CFLAGS += -Wall -Wextra -Werror
 $(OWN_OBJECTS): project.mk
+$(OWN_OBJECTS) $(BUILD_DIR)/main.o: private CFLAGS += -fstack-usage
+$(BUILD_DIR)/main.o: project.mk
+$(BUILD_DIR)/$(TARGET).elf: private LDFLAGS += -Wl,--print-memory-usage
 
 CAMERA_DIAGNOSTIC_COLOR_BARS ?= 0
 ifneq ($(CAMERA_DIAGNOSTIC_COLOR_BARS),0)

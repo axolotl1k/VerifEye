@@ -11,6 +11,7 @@
 #include "platform_buttons.h"
 #include "platform_leds.h"
 #include "platform_motor.h"
+#include "platform_perf.h"
 #include "platform_backlight.h"
 #include "platform_flash.h"
 #include "platform_camera.h"
@@ -40,6 +41,7 @@ uint16_t app_angle, app_adc_value;
 uint8_t app_percent;
 bool app_trigger, app_mode, app_photo_ok, app_echo_ok;
 bool app_motor_enabled;
+uint32_t app_perf_ms, app_perf_cycles;
 char app_uart_line[128], app_uart_output[1024];
 unsigned app_uart_write_calls, app_uart_fail_at;
 bool app_log_write_ok;
@@ -82,6 +84,7 @@ void app_fakes_reset(void)
     app_trigger = false;
     app_mode = false;
     app_motor_enabled = false;
+    app_perf_ms = app_perf_cycles = 0U;
     app_photo_ok = true;
     app_echo_ok = true;
     app_uart_line[0] = '\0';
@@ -347,10 +350,13 @@ void app_button_edge(bool mode, bool pressed, uint32_t now_ms)
     if (!pressed && event->pressed && now_ms - event->changed_at_ms >= PLATFORM_BUTTON_DEBOUNCE_MS)
     {
         event->completed_press = true;
+        event->completed_press_at_ms = event->changed_at_ms;
+        event->completed_press_at_cycles = event->changed_at_cycles;
     }
     event->changed = true;
     event->pressed = pressed;
     event->changed_at_ms = now_ms;
+    event->changed_at_cycles = now_ms * 1000U;
 }
 
 void platform_buttons_take_events(platform_button_event_t *trigger,
@@ -452,13 +458,22 @@ const ov5640_ops_t* platform_camera_get_ops(void)
 }
 
 bool platform_uart_start(void) { return app_failure != FAIL_UART_START; }
-bool platform_uart_read_line(char* buffer, size_t capacity)
+bool platform_uart_read_line(char* buffer, size_t capacity, uint32_t *received_at_cycles)
 {
     if (!app_uart_line[0] && !app_uart_blank_line) { return false; }
     app_uart_blank_line = false;
     snprintf(buffer, capacity, "%s", app_uart_line);
     app_uart_line[0] = '\0';
+    *received_at_cycles = app_perf_cycles;
     return true;
+}
+
+uint32_t platform_perf_cycles(void) { return app_perf_cycles; }
+uint32_t platform_perf_ms(void) { return app_perf_ms; }
+uint32_t platform_perf_clock_hz(void) { return 1000000U; }
+platform_perf_memory_t platform_perf_memory(void)
+{
+    return (platform_perf_memory_t){.stack_used = 200U, .stack_reserved = 4096U};
 }
 
 bool platform_uart_write(const char* text)

@@ -49,6 +49,7 @@ help:
 	@echo "  make flash    - прошити $(BIN) на STM32 за адресою 0x08000000"
 	@echo "  make monitor  - відкрити UART монітор на порту $(PORT)"
 	@echo "  make model-check - один раз розпізнати кадр на STM32 (INFERENCE_LIVE=1)"
+	@echo "  make measure SCENARIO=S3 PORT=COM5 LOG_PORT=COM3 - запустити заміри S1, S2 або S3"
 	@echo "  make clean    - очистити директорію збірки firmware/build"
 
 # Host-side tests and coverage
@@ -79,3 +80,14 @@ camera-capture:
 MODEL_CHECK_ARGS ?=
 model-check:
 	@$(ARCH_PYTHON) tools/model_check.py $(MODEL_CHECK_ARGS)
+
+.PHONY: measure
+SCENARIO ?= S1
+MEASURE_SECONDS ?= 30
+MEASURE_FLOOD_HZ ?= 100
+MEASURE_OUT ?=
+
+measure:
+	$(if $(strip $(LOG_PORT)),,$(error LOG_PORT must be the ST-LINK COM port))
+	@$(ARCH_PYTHON) tools/measure_superloop.py "$(SCENARIO)" --cli "$(PORT)" --log "$(LOG_PORT)" \
+	   --seconds "$(MEASURE_SECONDS)" --flood-hz "$(MEASURE_FLOOD_HZ)" $(if $(strip $(MEASURE_OUT)),--out "$(MEASURE_OUT)")

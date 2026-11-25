@@ -60,6 +60,15 @@ defined in linker script */
 Reset_Handler:  
   ldr   sp, =_estack      /* set stack pointer */
 
+/* Paint the reserved stack before any calls, for the Lab 3 high-water mark. */
+  ldr r0, =_sstack
+  ldr r1, =_estack
+  ldr r2, =0xA55AC33C
+StackPaint:
+  str r2, [r0], #4
+  cmp r0, r1
+  blo StackPaint
+
 /* Call the clock system initialization function.*/
   bl  SystemInit   
 

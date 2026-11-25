@@ -141,12 +141,24 @@ static void manual_stop_survives_release_and_restores_preview_light(void)
     app_process(1U);
     press_trigger(20U);
     TEST_ASSERT_EQUAL_UINT8(100U, app_percent);
+    strcpy(app_uart_line, "measure start S3");
+    app_perf_ms = 55U;
+    app_perf_cycles = 55000U;
+    app_process(55U);
+    app_perf_ms = 60U;
+    app_perf_cycles = 60000U;
+    app_process(60U);
     app_button_edge(true, true, 65U);
     app_button_edge(true, false, 110U);
+    app_perf_ms = 120U;
+    app_perf_cycles = 120000U;
     app_process(120U);
     TEST_ASSERT_NOT_NULL(strstr(app_log, "state=FAULT mode=MANUAL error=ERR_STOP"));
     TEST_ASSERT_EQUAL_UINT8(37U, app_percent);
     TEST_ASSERT_EQUAL_UINT16(90U, app_angle);
+    strcpy(app_uart_line, "measure stop");
+    app_process(121U);
+    TEST_ASSERT_NOT_NULL(strstr(app_log, "name=stop_response n=1 min_us=55000 avg_us=55000 max_us=55000"));
 }
 
 static void tuning_applies_to_next_inspection_and_rejects_unsafe_changes(void)

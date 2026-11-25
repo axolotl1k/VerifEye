@@ -1,4 +1,5 @@
 #include "console.h"
+#include "measurements.h"
 #include "platform_uart.h"
 
 #include <inttypes.h>
@@ -540,6 +541,11 @@ static void command_stats(char *args)
             result("stats", STORAGE_INVALID);
             return;
         }
+        if (measurements_active())
+        {
+            reply("stats: finish measurement before reset\r\n");
+            return;
+        }
         platform_uart_reset_stats();
         inspection->metrics = (inspection_metrics_t){0};
         return;
@@ -571,6 +577,25 @@ static void command_stats(char *args)
                    " preprocess_us=%s inference_us=%s cycle_ms=%" PRIu32 " vsync_dma_us=%s\r\n",
                    metrics->sequence, metrics->capture_us, preprocess, inference, metrics->cycle_ms, vsync_dma);
     reply(line);
+}
+
+static void command_measure(char *args)
+{
+    const char *action = take_word(&args);
+    if (strcmp(action, "stop") == 0 && *args == '\0')
+    {
+        reply(measurements_stop() ? "measure: report on USART3\r\n" : "measure: no active run\r\n");
+        return;
+    }
+    const char *scenario = take_word(&args);
+    if (strcmp(action, "start") == 0 && *args == '\0' && strlen(scenario) == 2U &&
+        scenario[0] == 'S' && scenario[1] >= '1' && scenario[1] <= '3')
+    {
+        if (measurements_active()) { reply("measure: stop the current run first\r\n"); }
+        else { reply(measurements_start(scenario[1]) ? "measure: started\r\n" : "measure: DWT unavailable\r\n"); }
+        return;
+    }
+    reply("Usage: measure start <S1|S2|S3> | measure stop\r\n");
 }
 
 #ifdef INSPECTION_SIMULATION
@@ -653,7 +678,8 @@ static void dispatch(char *line)
               "rm confirm <file> | rmdir confirm <empty-directory> | format\r\n"
               "storage test | gate <angle> | snap | stats [reset] | echo [text] | light <0..100|on|off>\r\n"
               "tune | tune <gate_hold|motor_settle|motor_release|light_settle> <ms>\r\n"
-              "tune angles <pass_deg> <reject_deg> <idle_deg>\r\n");
+              "tune angles <pass_deg> <reject_deg> <idle_deg>\r\n"
+              "measure start <S1|S2|S3> | measure stop\r\n");
 #ifdef INSPECTION_SIMULATION
         reply("simulate <pass|reject>\r\n");
 #endif
@@ -691,6 +717,7 @@ static void dispatch(char *line)
     else if (strcmp(command, "snap") == 0) { command_snap(args); }
     else if (strcmp(command, "status") == 0) { command_status(args); }
     else if (strcmp(command, "stats") == 0) { command_stats(args); }
+    else if (strcmp(command, "measure") == 0) { command_measure(args); }
     else if (strcmp(command, "storage") == 0 && strcmp(args, "test") == 0)
     {
         result("storage test /logs/check.txt", storage_write_check());
@@ -731,8 +758,15 @@ void console_process(void)
     else
     {
         char line[PLATFORM_UART_LINE_CAPACITY];
-        if (!platform_uart_read_line(line, sizeof(line))) { return; }
+        uint32_t received_at;
+        if (!platform_uart_read_line(line, sizeof(line), &received_at)) { return; }
         dispatch(line);
+        if (stream == STREAM_NONE)
+        {
+            show_prompt();
+            measurements_record(MEASURE_UART_REPLY, measurements_mark() - received_at);
+        }
+        return;
     }
 
     if (stream == STREAM_NONE) { show_prompt(); }

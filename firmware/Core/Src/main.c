@@ -31,6 +31,7 @@
 /* USER CODE BEGIN Includes */
 
 #include "app.h"
+#include "platform_perf.h"
 #include "platform_uart.h"
 #include <stdio.h>
 
@@ -101,6 +102,7 @@ int main(void)
   {
     SCB_EnableDCache();
   }
+  platform_perf_init();
 
   /* USER CODE END SysInit */
 

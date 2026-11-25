@@ -1,4 +1,5 @@
 #include "inspection.h"
+#include "measurements.h"
 
 #if INFERENCE_LIVE
 #include "camera_service.h"
@@ -43,6 +44,7 @@ static inspection_result_t get_frame(inspection_frame_t *frame)
         .stride = ready.stride_bytes <= UINT16_MAX ? (uint16_t)ready.stride_bytes : 0U,
         .format = ready.format == VE_PIX_RGB565 ? INS_RGB565_LE : INS_PIXEL_UNSUPPORTED,
     };
+    if (frame->camera_timing_valid) { measurements_record(MEASURE_VSYNC, frame->vsync_dma_us); }
     return INS_OK;
 }
 
@@ -71,6 +73,10 @@ static inspection_result_t infer(const inspection_frame_t *frame, inspection_pre
         fflush(stdout);
         return status == VE_NOT_READY ? INS_UNAVAILABLE : capture_result(status);
     }
+
+    measurements_record(MEASURE_PREPROCESS, result.preprocess_us);
+    measurements_record(MEASURE_INVOKE, result.invoke_us);
+    measurements_record(MEASURE_INFERENCE, result.total_us);
 
     printf("[INFERENCE] seq=%lu result_seq=%lu class=%s score_permille=%u total_us=%lu\r\n",
            (unsigned long)frame->sequence, (unsigned long)result.frame_sequence,

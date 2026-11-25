@@ -1,4 +1,5 @@
 #include "platform_uart.h"
+#include "platform_perf.h"
 
 #include "usart.h"
 
@@ -13,6 +14,7 @@ static bool discard_line;
 static bool previous_was_cr;
 
 static char completed[PLATFORM_UART_LINE_CAPACITY];
+static volatile uint32_t completed_at_cycles;
 static volatile bool line_ready;
 
 static volatile bool restart_required;
@@ -87,6 +89,7 @@ void HAL_UART_RxCpltCallback(UART_HandleTypeDef *huart)
             incoming[incoming_length] = '\0';
 
             memcpy(completed, incoming, incoming_length + 1U);
+            completed_at_cycles = platform_perf_cycles();
 
             __DMB();
             line_ready = true;
@@ -136,7 +139,7 @@ void HAL_UART_ErrorCallback(UART_HandleTypeDef *huart)
     restart_required = true;
 }
 
-bool platform_uart_read_line(char *buffer, size_t capacity)
+bool platform_uart_read_line(char *buffer, size_t capacity, uint32_t *received_at_cycles)
 {
     if (buffer == NULL || capacity == 0U)
     {
@@ -155,6 +158,7 @@ bool platform_uart_read_line(char *buffer, size_t capacity)
         if (capacity > length)
         {
             memcpy(buffer, completed, length + 1U);
+            *received_at_cycles = completed_at_cycles;
             line_ready = false;
             copied = true;
         }

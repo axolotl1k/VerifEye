@@ -1,6 +1,7 @@
 #include "unity.h"
 #include "main.h"
 #include "platform_buttons.h"
+#include "platform_perf.h"
 #include "button.h"
 
 GPIO_TypeDef test_gpio;
@@ -13,6 +14,7 @@ uint32_t __get_PRIMASK(void) { return primask; }
 void __disable_irq(void) { primask = 1U; }
 void __set_PRIMASK(uint32_t value) { primask = value; }
 uint32_t HAL_GetTick(void) { return tick; }
+uint32_t platform_perf_cycles(void) { return tick * 1000U; }
 GPIO_PinState HAL_GPIO_ReadPin(GPIO_TypeDef *port, uint16_t pin)
 {
     TEST_ASSERT_EQUAL_PTR(&test_gpio, port);
@@ -154,6 +156,8 @@ static void test_mode_press_is_retained_until_read(void)
     edge(true, false, 131U);
     platform_buttons_take_events(&trigger, &mode);
     TEST_ASSERT_TRUE(mode.completed_press);
+    TEST_ASSERT_EQUAL_UINT32(100U, mode.completed_press_at_ms);
+    TEST_ASSERT_EQUAL_UINT32(100000U, mode.completed_press_at_cycles);
     TEST_ASSERT_FALSE(mode.pressed);
     platform_buttons_take_events(&trigger, &mode);
     TEST_ASSERT_FALSE(mode.completed_press);
