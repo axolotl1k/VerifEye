@@ -1,0 +1,24 @@
+MEASURE BEGIN scenario=S1 clock_hz=216000000
+MEASURE RESULT scenario=S1 elapsed_ms=30001 task_load_permille=812 adc_missed_slots=0
+MEASURE MEMORY stack_start=1848 stack_peak_boot=1848 stack_reserved=4096 heap_start=1468 heap_arena=1468 heap_peak_boot=1468
+MEASURE UART overflow_lines=0 dropped_lines=0 rx_errors=0
+MEASURE METRIC name=loop_period n=4463834 min_us=6 avg_us=6 max_us=37
+MEASURE METRIC name=diagnostics_task n=4463835 min_us=0 avg_us=1 max_us=3
+MEASURE METRIC name=adc_task n=15001 min_us=29 avg_us=29 max_us=29
+MEASURE METRIC name=buttons_task n=4463835 min_us=1 avg_us=1 max_us=4
+MEASURE METRIC name=fsm_task n=4463835 min_us=2 avg_us=2 max_us=5
+MEASURE METRIC name=console_task n=4463834 min_us=0 avg_us=0 max_us=1
+MEASURE METRIC name=adc_period n=15000 min_us=1652 avg_us=1999 max_us=2006
+MEASURE METRIC name=adc_abs_jitter n=15000 min_us=0 avg_us=2 max_us=347
+MEASURE METRIC name=uart_reply n=0
+MEASURE METRIC name=flash_write n=0
+MEASURE METRIC name=trigger_accept n=0
+MEASURE METRIC name=stop_response n=0
+MEASURE METRIC name=beam_sample_to_inspection n=0
+MEASURE METRIC name=vsync_dma n=0
+MEASURE METRIC name=preprocess n=0
+MEASURE METRIC name=invoke n=0
+MEASURE METRIC name=inference_total n=0
+MEASURE METRIC name=box_cycle n=0
+MEASURE METRIC name=stop_systick n=0
+MEASURE END scenario=S1

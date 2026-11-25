@@ -1,0 +1,9 @@
+b39689f | STM32F767ZI | ICache=1 | DCache=1 | INFERENCE_LIVE=1
+GNU ld: --print-memory-usage; arm-none-eabi-size
+
+Memory region         Used Size  Region Size  %age Used
+             RAM:      330448 B       512 KB     63.03%
+           FLASH:      208756 B         2 MB      9.95%
+
+   text	   data	    bss	    dec	    hex	filename
+ 208632     116  330320   539068   839bc  firmware.elf
