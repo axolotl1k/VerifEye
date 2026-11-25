@@ -149,6 +149,49 @@ static void manual_stop_survives_release_and_restores_preview_light(void)
     TEST_ASSERT_EQUAL_UINT16(90U, app_angle);
 }
 
+static void tuning_applies_to_next_inspection_and_rejects_unsafe_changes(void)
+{
+    app_adc_value = 1300U;
+    strcpy(app_uart_line, "tune gate_hold 500");
+    app_process(1U);
+    strcpy(app_uart_line, "tune motor_release 2000");
+    app_process(2U);
+    TEST_ASSERT_NOT_NULL(strstr(app_uart_output, "tune: OUT_OF_RANGE"));
+    strcpy(app_uart_line, "tune motor_settle 150");
+    app_process(3U);
+    strcpy(app_uart_line, "tune motor_release 450");
+    app_process(4U);
+    strcpy(app_uart_line, "tune light_settle 120");
+    app_process(5U);
+    strcpy(app_uart_line, "tune angles 92 55 88");
+    app_process(6U);
+    app_uart_output[0] = '\0';
+    strcpy(app_uart_line, "tune angles 88 88 88");
+    app_process(7U);
+    TEST_ASSERT_NOT_NULL(strstr(app_uart_output, "tune: OUT_OF_RANGE"));
+    app_uart_output[0] = '\0';
+    strcpy(app_uart_line, "tune");
+    app_process(8U);
+    TEST_ASSERT_NOT_NULL(strstr(app_uart_output,
+        "gate_hold_ms=500 motor_settle_ms=150 motor_release_ms=450 light_settle_ms=120"));
+    TEST_ASSERT_NOT_NULL(strstr(app_uart_output, "pass_deg=92 reject_deg=55 idle_deg=88"));
+    TEST_ASSERT_EQUAL_UINT16(90U, app_angle);
+
+    press_trigger(20U);
+    strcpy(app_uart_line, "tune gate_hold 0");
+    app_process(60U);
+    TEST_ASSERT_NOT_NULL(strstr(app_uart_output, "tune: requires IDLE in MANUAL"));
+    for (uint32_t now = 165U; now < 170U; ++now) { app_process(now); }
+    TEST_ASSERT_EQUAL_UINT(0U, app_sort_writes);
+    for (uint32_t now = 170U; now <= 174U; ++now) { app_process(now); }
+    TEST_ASSERT_EQUAL_UINT(1U, app_sort_writes);
+    TEST_ASSERT_EQUAL_UINT16(55U, app_angle);
+    app_process(672U);
+    TEST_ASSERT_EQUAL_UINT16(55U, app_angle);
+    app_process(673U);
+    TEST_ASSERT_EQUAL_UINT16(88U, app_angle);
+}
+
 int main(void)
 {
     UNITY_BEGIN();
@@ -157,5 +200,6 @@ int main(void)
     RUN_TEST(manual_jam_keeps_light_until_trigger_recovers_with_clear_beam);
     RUN_TEST(auto_checks_beam_only_after_normal_light_returns);
     RUN_TEST(manual_stop_survives_release_and_restores_preview_light);
+    RUN_TEST(tuning_applies_to_next_inspection_and_rejects_unsafe_changes);
     return UNITY_END();
 }

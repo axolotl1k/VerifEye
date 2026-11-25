@@ -365,6 +365,69 @@ static bool parse_number(const char *word, unsigned maximum, unsigned *out)
     return true;
 }
 
+static void command_tune(char *args)
+{
+    static const char usage[] =
+        "Usage: tune [gate_hold|motor_settle|motor_release|light_settle <ms>]\r\n"
+        "       tune angles <pass_deg> <reject_deg> <idle_deg>\r\n";
+    const char *setting = take_word(&args);
+    inspection_config_t config = inspection->config;
+
+    if (*setting != '\0')
+    {
+        if (inspection->automatic || inspection->state != INS_IDLE || !inspection_quiescent(inspection))
+        {
+            reply("tune: requires IDLE in MANUAL\r\n");
+            return;
+        }
+        if (strcmp(setting, "angles") == 0)
+        {
+            unsigned pass, reject, idle;
+            if (!parse_number(take_word(&args), UINT16_MAX, &pass) ||
+                !parse_number(take_word(&args), UINT16_MAX, &reject) ||
+                !parse_number(take_word(&args), UINT16_MAX, &idle) || *args != '\0')
+            {
+                reply(usage);
+                return;
+            }
+            config.pass_angle = (uint16_t)pass;
+            config.reject_angle = (uint16_t)reject;
+            config.neutral_angle = (uint16_t)idle;
+        }
+        else
+        {
+            unsigned ms;
+            if (!parse_number(take_word(&args), UINT16_MAX, &ms) || *args != '\0')
+            {
+                reply(usage);
+                return;
+            }
+            if (strcmp(setting, "gate_hold") == 0) { config.gate_hold_ms = ms; }
+            else if (strcmp(setting, "motor_settle") == 0) { config.motor_settle_ms = ms; }
+            else if (strcmp(setting, "motor_release") == 0) { config.motor_release_ms = ms; }
+            else if (strcmp(setting, "light_settle") == 0) { config.settle_ms = ms; }
+            else { reply(usage); return; }
+        }
+        if (!inspection_motion_config_valid(&config))
+        {
+            reply("tune: OUT_OF_RANGE (angles 45..135, distinct pass/reject; "
+                  "settle <= 1000 ms; gate_hold + motor_release < 2500 ms)\r\n");
+            return;
+        }
+        inspection->config = config;
+    }
+
+    char line[192];
+    (void)snprintf(line, sizeof(line),
+                   "tune: gate_hold_ms=%" PRIu32 " motor_settle_ms=%" PRIu32
+                   " motor_release_ms=%" PRIu32 " light_settle_ms=%" PRIu32 "\r\n"
+                   "tune: pass_deg=%u reject_deg=%u idle_deg=%u\r\n",
+                   config.gate_hold_ms, config.motor_settle_ms, config.motor_release_ms,
+                   config.settle_ms, (unsigned)config.pass_angle, (unsigned)config.reject_angle,
+                   (unsigned)config.neutral_angle);
+    reply(line);
+}
+
 static void command_gate(char *args)
 {
     const char *word = take_word(&args);
@@ -588,7 +651,9 @@ static void dispatch(char *line)
         reply("help | status | pwd | cd [dir] | ls [dir] | cat <file> | mkdir <dir>\r\n"
               "write <file> <text> | append <file> <text> | mv <file> <new-path>\r\n"
               "rm confirm <file> | rmdir confirm <empty-directory> | format\r\n"
-              "storage test | gate <angle> | snap | stats [reset] | echo [text] | light <0..100|on|off>\r\n");
+              "storage test | gate <angle> | snap | stats [reset] | echo [text] | light <0..100|on|off>\r\n"
+              "tune | tune <gate_hold|motor_settle|motor_release|light_settle> <ms>\r\n"
+              "tune angles <pass_deg> <reject_deg> <idle_deg>\r\n");
 #ifdef INSPECTION_SIMULATION
         reply("simulate <pass|reject>\r\n");
 #endif
@@ -620,6 +685,7 @@ static void dispatch(char *line)
     else if (strcmp(command, "rm") == 0 || strcmp(command, "rmdir") == 0) { command_remove(command, args); }
     else if (strcmp(command, "format") == 0) { command_format(args, armed); }
     else if (strcmp(command, "marker") == 0 && has_real_inference()) { command_marker(args); }
+    else if (strcmp(command, "tune") == 0) { command_tune(args); }
     else if (strcmp(command, "gate") == 0) { command_gate(args); }
     else if (strcmp(command, "light") == 0) { command_light(args); }
     else if (strcmp(command, "snap") == 0) { command_snap(args); }

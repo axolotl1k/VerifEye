@@ -179,6 +179,17 @@ static void process_inference(inspection_t *s, uint32_t now)
     enter(s, INS_SORT, now);
 }
 
+bool inspection_motion_config_valid(const inspection_config_t *config)
+{
+    return config->settle_ms <= 1000U && config->motor_settle_ms <= 1000U &&
+           config->gate_hold_ms < JAM_LIMIT_MS &&
+           config->motor_release_ms < JAM_LIMIT_MS - config->gate_hold_ms &&
+           config->pass_angle >= 45U && config->pass_angle <= 135U &&
+           config->reject_angle >= 45U && config->reject_angle <= 135U &&
+           config->neutral_angle >= 45U && config->neutral_angle <= 135U &&
+           config->pass_angle != config->reject_angle;
+}
+
 bool inspection_init(inspection_t *s, const inspection_config_t *config,
                      const inspection_services_t *services, const inspection_io_t *io)
 {
@@ -189,14 +200,8 @@ bool inspection_init(inspection_t *s, const inspection_config_t *config,
          services->capture_request == NULL || services->frame_get == NULL || services->frame_release == NULL)) ||
         (services->inference_available && services->infer == NULL) ||
         config->score_scale == 0U || config->capture_timeout_ms == 0U || config->capture_timeout_ms > 1000U ||
-        config->settle_ms > 1000U || config->gate_hold_ms >= JAM_LIMIT_MS ||
-        config->motor_settle_ms > 1000U ||
-        config->motor_release_ms >= JAM_LIMIT_MS - config->gate_hold_ms ||
         config->storage_timeout_ms == 0U || config->storage_timeout_ms > 60000U ||
-        config->pass_angle < 45U || config->pass_angle > 135U ||
-        config->reject_angle < 45U || config->reject_angle > 135U ||
-        config->neutral_angle < 45U || config->neutral_angle > 135U ||
-        config->pass_angle == config->reject_angle ||
+        !inspection_motion_config_valid(config) ||
         (config->sensor_calibrated && (config->block_threshold > ADC_MAX || config->clear_threshold > ADC_MAX ||
          (config->blocked_when_low ? config->block_threshold >= config->clear_threshold :
                                     config->block_threshold <= config->clear_threshold))))
