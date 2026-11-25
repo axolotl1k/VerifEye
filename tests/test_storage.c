@@ -413,6 +413,32 @@ static void test_littlefs_console_mutations(void)
     stopped();
 }
 
+static void test_recovery_remount_preserves_files_and_never_provisions(void)
+{
+    blank();
+    CHECK(storage_provision() == STORAGE_OK);
+    CHECK(storage_write_text("/logs/before.txt", "keep this") == STORAGE_OK);
+    CHECK(platform_storage_dir_open("/logs") == STORAGE_OK);
+    CHECK(storage_remount() == STORAGE_BUSY);
+    CHECK(platform_storage_dir_close() == STORAGE_OK);
+
+    unsigned writes = nor_mutations;
+    CHECK(storage_remount() == STORAGE_OK);
+    CHECK(nor_mutations == writes);
+    uint8_t out[40];
+    const char expected[] = "keep this\r\n";
+    CHECK(read_file("/logs/before.txt", out, sizeof(out)) == sizeof(expected) - 1U);
+    CHECK(memcmp(out, expected, sizeof(expected) - 1U) == 0);
+
+    CHECK(platform_storage_remove_empty_dir("/defects") == STORAGE_OK);
+    writes = nor_mutations;
+    CHECK(storage_remount() == STORAGE_NOT_FOUND);
+    CHECK(platform_storage_mounted());
+    CHECK(nor_mutations == writes);
+    CHECK(read_file("/logs/before.txt", out, sizeof(out)) == sizeof(expected) - 1U);
+    stopped();
+}
+
 int main(void)
 {
     test_block_boundaries(); test_mount_diagnosis(); test_files_and_remount();
@@ -420,6 +446,7 @@ int main(void)
     test_storage_startup_policy();
     test_inspection_records_and_frames();
     test_littlefs_console_mutations();
-    puts("PASS: 9 storage test groups using real LittleFS and test-only SPI NOR");
+    test_recovery_remount_preserves_files_and_never_provisions();
+    puts("PASS: 10 storage test groups using real LittleFS and test-only SPI NOR");
     return 0;
 }

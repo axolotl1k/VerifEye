@@ -23,13 +23,17 @@ static storage_result_t finish_write(storage_result_t status)
     return status == STORAGE_OK ? closed : status;
 }
 
+static storage_result_t check_directory(const char *path)
+{
+    storage_result_t r = platform_storage_dir_open(path);
+    if (r != STORAGE_OK) { return r; }
+    return platform_storage_dir_close();
+}
+
 static storage_result_t ensure_directory(const char *path)
 {
     storage_result_t r = platform_storage_mkdir(path);
-    if (r != STORAGE_EXISTS) { return r; }
-    r = platform_storage_dir_open(path);
-    if (r != STORAGE_OK) { return r; }
-    return platform_storage_dir_close();
+    return r == STORAGE_EXISTS ? check_directory(path) : r;
 }
 
 static storage_result_t mount_and_prepare(void)
@@ -46,6 +50,16 @@ storage_result_t storage_init(w25q64_t *flash)
     storage_result_t r = platform_storage_init(flash, 0U,
                             FLASH_CAPACITY_BYTES / FLASH_BLOCK_BYTES);
     return r == STORAGE_OK ? mount_and_prepare() : r;
+}
+
+storage_result_t storage_remount(void)
+{
+    storage_result_t r = platform_storage_unmount();
+    if (r != STORAGE_OK) { return r; }
+    r = platform_storage_mount();
+    if (r != STORAGE_OK) { return r; }
+    r = check_directory("/logs");
+    return r == STORAGE_OK ? check_directory("/defects") : r;
 }
 
 storage_result_t storage_provision(void)

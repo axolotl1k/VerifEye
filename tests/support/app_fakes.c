@@ -37,6 +37,8 @@ static bool app_cat_sent;
 bool app_uart_blank_line, app_cat_no_newline;
 static unsigned directory_kind, directory_index;
 storage_result_t app_storage_result;
+storage_result_t app_remount_result;
+unsigned app_storage_remount_calls;
 uint16_t app_angle, app_adc_value;
 uint8_t app_percent;
 bool app_trigger, app_mode, app_photo_ok, app_echo_ok;
@@ -77,6 +79,8 @@ void app_fakes_reset(void)
     app_written_text[0] = '\0';
     app_cat_sent = false;
     app_storage_result = STORAGE_OK;
+    app_remount_result = STORAGE_OK;
+    app_storage_remount_calls = 0U;
     app_camera_reads = 0;
     app_led_calls = 0;
     app_angle = 0;
@@ -123,6 +127,12 @@ storage_result_t storage_provision(void)
 {
     ++app_storage_provision_calls;
     return app_provision_result;
+}
+
+storage_result_t storage_remount(void)
+{
+    ++app_storage_remount_calls;
+    return app_remount_result;
 }
 
 storage_result_t storage_reformat(void)

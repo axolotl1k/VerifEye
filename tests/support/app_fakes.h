@@ -24,6 +24,8 @@ extern storage_result_t app_cat_read_result;
 extern unsigned app_check_calls, app_cat_close_calls;
 extern char app_written_path[128], app_written_text[128];
 extern storage_result_t app_storage_result;
+extern storage_result_t app_remount_result;
+extern unsigned app_storage_remount_calls;
 extern uint16_t app_angle, app_adc_value;
 extern bool app_motor_enabled;
 extern uint32_t app_perf_ms, app_perf_cycles;

@@ -4,6 +4,7 @@
 #include "platform_storage.h"
 
 storage_result_t storage_init(w25q64_t *flash);
+storage_result_t storage_remount(void);
 storage_result_t storage_provision(void);
 storage_result_t storage_reformat(void);
 storage_result_t storage_write_check(void);

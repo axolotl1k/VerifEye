@@ -74,6 +74,7 @@ static uint32_t last_adc_ms, mode_pressed_ms, beam_light_started_ms, beam_light_
 static uint32_t adc_sample_cycles, trigger_edge_cycles, mode_edge_cycles;
 static uint32_t mode_press_ms, mode_press_cycles, stop_press_ms, stop_press_cycles;
 static bool stop_measure_pending;
+static bool storage_remount_attempted;
 static uint16_t sensor_raw;
 static bool sensor_sampled, sensor_ok, mode_stop;
 static bool manual_inspection_light, beam_light_settling;
@@ -227,6 +228,28 @@ static inspection_result_t store_result(storage_result_t result)
         storage_state = result;
     }
     return INS_IO;
+}
+
+static void recover_storage(bool console_active)
+{
+    if (inspection.state != INS_FAULT)
+    {
+        storage_remount_attempted = false;
+        return;
+    }
+    if (storage_remount_attempted || console_active || !platform_storage_mounted() ||
+        (storage_state != STORAGE_IO && storage_state != STORAGE_CORRUPT &&
+         storage_state != STORAGE_READ_ONLY))
+    {
+        return;
+    }
+
+    storage_remount_attempted = true;
+    const storage_result_t previous = storage_state;
+    storage_state = storage_remount();
+    printf("[STORAGE] remount from=%s status=%s\r\n",
+           storage_result_text(previous), storage_result_text(storage_state));
+    fflush(stdout);
 }
 
 static inspection_result_t store_inspection(const inspection_record_t *record,
@@ -570,6 +593,7 @@ bool app_init(void)
     mode_press_ms = mode.changed_at_ms;
     mode_press_cycles = mode.changed_at_cycles;
     stop_measure_pending = false;
+    storage_remount_attempted = false;
     const bool inspection_ok = inspection_init(&inspection, &inspection_config,
                                                services, &inspection_io);
     if (inspection_ok)
@@ -706,6 +730,7 @@ void app_process(uint32_t now_ms)
         fflush(stdout);
     }
 
+    recover_storage(input.console_busy);
     storage_result_t previous_storage = storage_state;
     section_started = measurements_task_end(MEASURE_FSM, section_started);
     console_process();

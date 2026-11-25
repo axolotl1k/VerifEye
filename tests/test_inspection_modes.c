@@ -204,6 +204,59 @@ static void tuning_applies_to_next_inspection_and_rejects_unsafe_changes(void)
     TEST_ASSERT_EQUAL_UINT16(88U, app_angle);
 }
 
+static void run_auto_until_failed_defect_write(storage_result_t error)
+{
+    app_adc_value = 1200U;
+    app_button_edge(true, true, 20U);
+    app_process(50U);
+    app_button_edge(true, false, 51U);
+    app_process(81U);
+    app_process(181U);
+    TEST_ASSERT_TRUE(app_motor_enabled);
+    app_adc_value = 4095U;
+    app_process(183U);
+    app_check_result = error;
+    for (uint32_t now = 283U; now <= 287U; ++now) { app_process(now); }
+    TEST_ASSERT_FALSE(app_motor_enabled);
+    TEST_ASSERT_EQUAL_UINT(0U, app_sort_writes);
+    TEST_ASSERT_NOT_NULL(strstr(app_log, "state=FAULT mode=AUTO error=ERR_STORAGE"));
+}
+
+static void storage_remount_keeps_fault_latched_until_trigger(void)
+{
+    run_auto_until_failed_defect_write(STORAGE_CORRUPT);
+    TEST_ASSERT_EQUAL_UINT(1U, app_storage_remount_calls);
+    TEST_ASSERT_NOT_NULL(strstr(app_log, "remount from=UNFORMATTED_OR_CORRUPT status=OK"));
+    app_check_result = STORAGE_OK;
+    app_adc_value = 1200U;
+    app_process(390U);
+    TEST_ASSERT_FALSE(app_motor_enabled);
+    TEST_ASSERT_EQUAL_UINT(1U, app_sort_writes);
+    TEST_ASSERT_EQUAL_STRING("ERR_STORAGE", app_sort_error);
+    press_trigger(400U);
+    TEST_ASSERT_NOT_NULL(strstr(app_log, "state=IDLE mode=AUTO error=NONE"));
+    app_process(431U);
+    TEST_ASSERT_TRUE(app_motor_enabled);
+    TEST_ASSERT_EQUAL_UINT(1U, app_storage_remount_calls);
+}
+
+static void storage_remount_is_bounded_and_skips_full_flash(void)
+{
+    app_remount_result = STORAGE_CORRUPT;
+    run_auto_until_failed_defect_write(STORAGE_IO);
+    app_adc_value = 1200U;
+    app_process(390U);
+    press_trigger(400U);
+    app_process(500U);
+    TEST_ASSERT_EQUAL_UINT(1U, app_storage_remount_calls);
+    TEST_ASSERT_FALSE(app_motor_enabled);
+
+    setUp();
+    run_auto_until_failed_defect_write(STORAGE_NO_SPACE);
+    app_process(390U);
+    TEST_ASSERT_EQUAL_UINT(0U, app_storage_remount_calls);
+}
+
 int main(void)
 {
     UNITY_BEGIN();
@@ -213,5 +266,7 @@ int main(void)
     RUN_TEST(auto_checks_beam_only_after_normal_light_returns);
     RUN_TEST(manual_stop_survives_release_and_restores_preview_light);
     RUN_TEST(tuning_applies_to_next_inspection_and_rejects_unsafe_changes);
+    RUN_TEST(storage_remount_keeps_fault_latched_until_trigger);
+    RUN_TEST(storage_remount_is_bounded_and_skips_full_flash);
     return UNITY_END();
 }
