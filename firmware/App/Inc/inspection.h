@@ -80,7 +80,7 @@ typedef struct {
     uint16_t pass_angle, reject_angle, neutral_angle;
     int32_t min_peak_score;
     uint32_t score_scale, settle_ms, capture_timeout_ms, storage_timeout_ms, gate_hold_ms;
-    uint32_t motor_settle_ms, motor_release_ms;
+    uint32_t motor_settle_ms, motor_release_ms, jam_timeout_ms;
 } inspection_config_t;
 
 typedef struct {

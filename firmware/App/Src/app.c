@@ -52,6 +52,7 @@
 #define GATE_HOLD_MS 300U
 #define MOTOR_SETTLE_MS 100U
 #define MOTOR_RELEASE_MS 300U
+#define JAM_TIMEOUT_MS 2500U
 
 static servo_t servo;
 static photoresistor_t photoresistor;
@@ -99,6 +100,7 @@ static const inspection_config_t inspection_config = {
     .gate_hold_ms = GATE_HOLD_MS,
     .motor_settle_ms = MOTOR_SETTLE_MS,
     .motor_release_ms = MOTOR_RELEASE_MS,
+    .jam_timeout_ms = JAM_TIMEOUT_MS,
 #if INFERENCE_LIVE && !defined(INSPECTION_SIMULATION)
     .capture_timeout_ms = 250U,
 #else

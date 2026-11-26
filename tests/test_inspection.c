@@ -122,6 +122,7 @@ void setUp(void)
         .allowed_markers = 1U << 4U, .pass_angle = 135U, .reject_angle = 45U, .neutral_angle = 90U,
         .min_peak_score = 650, .score_scale = 1000U, .settle_ms = 10U,
         .capture_timeout_ms = 100U, .storage_timeout_ms = 20U,
+        .jam_timeout_ms = 2500U,
     };
     services = (inspection_services_t){
         .camera_available = true, .inference_available = true, .simulation = true,

@@ -134,6 +134,24 @@ static void auto_checks_beam_only_after_normal_light_returns(void)
     TEST_ASSERT_EQUAL_UINT(1U, app_sort_writes);
 }
 
+static void tuned_jam_timeout_applies_to_next_inspection(void)
+{
+    strcpy(app_uart_line, "tune jam_timeout 5000");
+    app_process(1U);
+    TEST_ASSERT_NOT_NULL(strstr(app_uart_output, "jam_timeout_ms=5000"));
+
+    strcpy(app_uart_line, "tune jam_timeout 600");
+    app_process(2U);
+    TEST_ASSERT_NOT_NULL(strstr(app_uart_output, "tune: OUT_OF_RANGE"));
+
+    app_adc_value = 4095U;
+    run_first_sort();
+    app_process(5153U);
+    TEST_ASSERT_NULL(strstr(app_log, "error=ERR_CONVEYOR_JAM"));
+    app_process(5154U);
+    TEST_ASSERT_NOT_NULL(strstr(app_log, "state=FAULT mode=MANUAL error=ERR_CONVEYOR_JAM"));
+}
+
 static void manual_stop_survives_release_and_restores_preview_light(void)
 {
     app_adc_value = 1300U;
@@ -263,6 +281,7 @@ int main(void)
     RUN_TEST(manual_trigger_sorts_once_and_restores_preview_light);
     RUN_TEST(accepted_box_keeps_gate_straight);
     RUN_TEST(manual_jam_keeps_light_until_trigger_recovers_with_clear_beam);
+    RUN_TEST(tuned_jam_timeout_applies_to_next_inspection);
     RUN_TEST(auto_checks_beam_only_after_normal_light_returns);
     RUN_TEST(manual_stop_survives_release_and_restores_preview_light);
     RUN_TEST(tuning_applies_to_next_inspection_and_rejects_unsafe_changes);

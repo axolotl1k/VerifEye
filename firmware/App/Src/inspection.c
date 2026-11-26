@@ -2,7 +2,6 @@
 
 #include <string.h>
 
-#define JAM_LIMIT_MS 2500U
 #define ADC_MAX 4095U
 
 static void enter(inspection_t *s, inspection_state_t state, uint32_t now)
@@ -214,8 +213,8 @@ static void process_inference(inspection_t *s, uint32_t now)
 bool inspection_motion_config_valid(const inspection_config_t *config)
 {
     return config->settle_ms <= 1000U && config->motor_settle_ms <= 1000U &&
-           config->gate_hold_ms < JAM_LIMIT_MS &&
-           config->motor_release_ms < JAM_LIMIT_MS - config->gate_hold_ms &&
+           config->gate_hold_ms < config->jam_timeout_ms &&
+           config->motor_release_ms < config->jam_timeout_ms - config->gate_hold_ms &&
            config->pass_angle >= 45U && config->pass_angle <= 135U &&
            config->reject_angle >= 45U && config->reject_angle <= 135U &&
            config->neutral_angle >= 45U && config->neutral_angle <= 135U &&
@@ -281,7 +280,7 @@ void inspection_process(inspection_t *s, const inspection_input_t *in, uint32_t 
 
     if (!in->sensor_ok) { fault(s, INS_ERR_SENSOR, now); }
     else if (!in->beam_sample_paused && s->gate_watch && s->blocked &&
-             (uint32_t)(now - s->gate_ms) > JAM_LIMIT_MS)
+             (uint32_t)(now - s->gate_ms) > s->config.jam_timeout_ms)
     {
         fault(s, INS_ERR_CONVEYOR_JAM, now);
     }
