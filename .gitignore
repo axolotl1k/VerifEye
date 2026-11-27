@@ -1,5 +1,8 @@
 firmware/build/
 tests/build/
+tests/results/camera-captures/
+tests/__pycache__/
+tools/__pycache__/
 *.elf
 *.bin
 *.hex
@@ -14,3 +17,6 @@ Thumbs.db
 .idea/
 *.swp
 *~
+
+!firmware/AI/model/reference/**/input_int8.bin
+!firmware/AI/model/reference/**/output_int8.bin

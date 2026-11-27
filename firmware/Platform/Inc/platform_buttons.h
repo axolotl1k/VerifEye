@@ -4,11 +4,16 @@
 #include <stdbool.h>
 #include <stdint.h>
 
+#define PLATFORM_BUTTON_DEBOUNCE_MS 30U
+
 typedef struct
 {
     bool changed;
     bool pressed;
+    bool completed_press;
     uint32_t changed_at_ms;
+    uint32_t changed_at_cycles;
+    uint32_t completed_press_at_ms, completed_press_at_cycles;
 } platform_button_event_t;
 
 /* Initial levels are captured once; subsequent changes come from EXTI. */

@@ -24,11 +24,24 @@
 #include <errno.h>
 #include <stdint.h>
 #include <stddef.h>
+#include "platform_perf.h"
 
 /**
  * Pointer to the current high watermark of the heap usage
  */
 static uint8_t *__sbrk_heap_end = NULL;
+static uint32_t heap_peak;
+
+uint32_t platform_perf_heap_arena(void)
+{
+  extern uint8_t _end;
+  return __sbrk_heap_end == NULL ? 0U : (uint32_t)((uintptr_t)__sbrk_heap_end - (uintptr_t)&_end);
+}
+
+uint32_t platform_perf_heap_peak(void)
+{
+  return heap_peak;
+}
 
 /**
  * @brief _sbrk() allocates memory to the newlib heap and is used by malloc
@@ -67,7 +80,7 @@ void *_sbrk(ptrdiff_t incr)
   }
 
   /* Protect heap from growing into the reserved MSP stack */
-  if (__sbrk_heap_end + incr > max_heap)
+  if (incr < -(ptrdiff_t)platform_perf_heap_arena() || incr > max_heap - __sbrk_heap_end)
   {
     errno = ENOMEM;
     return (void *)-1;
@@ -75,6 +88,8 @@ void *_sbrk(ptrdiff_t incr)
 
   prev_heap_end = __sbrk_heap_end;
   __sbrk_heap_end += incr;
+  const uint32_t arena = platform_perf_heap_arena();
+  if (arena > heap_peak) { heap_peak = arena; }
 
   return (void *)prev_heap_end;
 }

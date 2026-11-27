@@ -1,0 +1,91 @@
+ING seq=46 valid=1 wait_vsync_usMEASURE BEGIN scenario=S3 clock_hz=216000000
+CAMERA TIMING seq=49 valid=1 wait_vsync_us=33300 vsync_dma_us=87108
+CAMERA DONE state=3 result=0 seq=49 addr=0x20000E00 bytes=153600 capture_us=121000 guards=1/1 events=3 remaining=0 dcmi=0 dma=0
+[INFERENCE] seq=49 result_seq=49 class=green_triangle score_permille=902 total_us=189102
+CAMERA TIMING seq=50 valid=1 wait_vsync_us=3008 vsync_dma_us=87108
+CAMERA DONE state=3 result=0 seq=50 addr=0x20000E00 bytes=153600 capture_us=91000 guards=1/1 events=3 remaining=0 dcmi=0 dma=0
+[INFERENCE] seq=50 result_seq=50 class=green_triangle score_permille=886 total_us=188994
+[INSPECTION] state=FAULT mode=AUTO error=ERR_STOP
+[INSPECTION] state=IDLE mode=AUTO error=NONE
+[INSPECTION] state=FAULT mode=AUTO error=ERR_STOP
+[INSPECTION] state=IDLE mode=AUTO error=NONE
+CAMERA TIMING seq=53 valid=1 wait_vsync_us=21457 vsync_dma_us=87108
+CAMERA DONE state=3 result=0 seq=53 addr=0x20000E00 bytes=153600 capture_us=109000 guards=1/1 events=3 remaining=0 dcmi=0 dma=0
+[INFERENCE] seq=53 result_seq=53 class=green_triangle score_permille=867 total_us=189133
+[INSPECTION] state=FAULT mode=AUTO error=ERR_STOP
+[INSPECTION] state=IDLE mode=AUTO error=NONE
+CAMERA TIMING seq=54 valid=1 wait_vsync_us=82364 vsync_dma_us=87108
+CAMERA DONE state=3 result=0 seq=54 addr=0x20000E00 bytes=153600 capture_us=170000 guards=1/1 events=3 remaining=0 dcmi=0 dma=0
+[INFERENCE] seq=54 result_seq=54 class=green_triangle score_permille=875 total_us=189045
+[INSPECTION] state=FAULT mode=AUTO error=ERR_STOP
+[INSPECTION] state=IDLE mode=AUTO error=NONE
+[INSPECTION] state=FAULT mode=AUTO error=ERR_STOP
+[INSPECTION] state=IDLE mode=AUTO error=NONE
+[INSPECTION] state=FAULT mode=AUTO error=ERR_STOP
+[INSPECTION] state=IDLE mode=AUTO error=NONE
+CAMERA TIMING seq=57 valid=1 wait_vsync_us=8438 vsync_dma_us=87108
+CAMERA DONE state=3 result=0 seq=57 addr=0x20000E00 bytes=153600 capture_us=96000 guards=1/1 events=3 remaining=0 dcmi=0 dma=0
+[INFERENCE] seq=57 result_seq=57 class=green_triangle score_permille=894 total_us=189003
+[INSPECTION] state=FAULT mode=AUTO error=ERR_STOP
+[INSPECTION] state=IDLE mode=AUTO error=NONE
+CAMERA TIMING seq=58 valid=1 wait_vsync_us=13781 vsync_dma_us=87107
+CAMERA DONE state=3 result=0 seq=58 addr=0x20000E00 bytes=153600 capture_us=101000 guards=1/1 events=3 remaining=0 dcmi=0 dma=0
+[INFERENCE] seq=58 result_seq=58 class=green_triangle score_permille=886 total_us=189116
+CAMERA TIMING seq=59 valid=1 wait_vsync_us=35719 vsync_dma_us=87108
+CAMERA DONE state=3 result=0 seq=59 addr=0x20000E00 bytes=153600 capture_us=123000 guards=1/1 events=3 remaining=0 dcmi=0 dma=0
+[INFERENCE] seq=59 result_seq=59 class=green_triangle score_permille=886 total_us=189100
+[INSPECTION] state=FAULT mode=AUTO error=ERR_STOP
+[INSPECTION] state=IDLE mode=AUTO error=NONE
+CAMERA TIMING seq=60 valid=1 wait_vsync_us=52142 vsync_dma_us=87108
+CAMERA DONE state=3 result=0 seq=60 addr=0x20000E00 bytes=153600 capture_us=140000 guards=1/1 events=3 remaining=0 dcmi=0 dma=0
+[INFERENCE] seq=60 result_seq=60 class=green_triangle score_permille=886 total_us=189046
+[INSPECTION] state=FAULT mode=AUTO error=ERR_STOP
+[INSPECTION] state=IDLE mode=AUTO error=NONE
+CAMERA TIMING seq=61 valid=1 wait_vsync_us=56936 vsync_dma_us=87108
+CAMERA DONE state=3 result=0 seq=61 addr=0x20000E00 bytes=153600 capture_us=144000 guards=1/1 events=3 remaining=0 dcmi=0 dma=0
+[INFERENCE] seq=61 result_seq=61 class=green_triangle score_permille=882 total_us=189059
+CAMERA TIMING seq=62 valid=1 wait_vsync_us=41017 vsync_dma_us=87108
+CAMERA DONE state=3 result=0 seq=62 addr=0x20000E00 bytes=153600 capture_us=129000 guards=1/1 events=3 remaining=0 dcmi=0 dma=0
+[INFERENCE] seq=62 result_seq=62 class=green_triangle score_permille=898 total_us=189079
+CAMERA TIMING seq=63 valid=1 wait_vsync_us=18451 vsync_dma_us=87108
+CAMERA DONE state=3 result=0 seq=63 addr=0x20000E00 bytes=153600 capture_us=106000 guards=1/1 events=3 remaining=0 dcmi=0 dma=0
+[INFERENCE] seq=63 result_seq=63 class=green_triangle score_permille=902 total_us=189119
+[INSPECTION] state=FAULT mode=AUTO error=ERR_STOP
+[INSPECTION] state=IDLE mode=AUTO error=NONE
+CAMERA TIMING seq=64 valid=1 wait_vsync_us=66930 vsync_dma_us=87108
+CAMERA DONE state=3 result=0 seq=64 addr=0x20000E00 bytes=153600 capture_us=154000 guards=1/1 events=3 remaining=0 dcmi=0 dma=0
+[INFERENCE] seq=64 result_seq=64 class=yellow_cross score_permille=835 total_us=189044
+[INSPECTION] state=FAULT mode=AUTO error=ERR_STOP
+[INSPECTION] state=IDLE mode=AUTO error=NONE
+CAMERA TIMING seq=66 valid=1 wait_vsync_us=52149 vsync_dma_us=87108
+CAMERA DONE state=3 result=0 seq=66 addr=0x20000E00 bytes=153600 capture_us=140000 guards=1/1 events=3 remaining=0 dcmi=0 dma=0
+[INFERENCE] seq=66 result_seq=66 class=yellow_cross score_permille=839 total_us=189095
+[INSPECTION] state=FAULT mode=AUTO error=ERR_STOP
+[INSPECTION] state=IDLE mode=AUTO error=NONE
+CAMERA TIMING seq=67 valid=1 wait_vsync_us=65991 vsync_dma_us=87108
+CAMERA DONE state=3 result=0 seq=67 addr=0x20000E00 bytes=153600 capture_us=153000 guards=1/1 events=3 remaining=0 dcmi=0 dma=0
+[INFERENCE] seq=67 result_seq=67 class=yellow_cross score_permille=843 total_us=189044
+[INSPECTION] state=FAULT mode=AUTO error=ERR_STORAGE
+MEASURE RESULT scenario=S3 elapsed_ms=77364 task_load_permille=868 adc_missed_slots=7261
+MEASURE MEMORY stack_start=2088 stack_peak_boot=2088 stack_reserved=4096 heap_start=1468 heap_arena=1468 heap_peak_boot=1468
+MEASURE UART overflow_lines=0 dropped_lines=891 rx_errors=0
+MEASURE METRIC name=loop_period n=8055625 min_us=5 avg_us=9 max_us=5559794
+MEASURE METRIC name=diagnostics_task n=8055626 min_us=1 avg_us=1 max_us=17262
+MEASURE METRIC name=adc_task n=30991 min_us=29 avg_us=29 max_us=32
+MEASURE METRIC name=buttons_task n=8055626 min_us=1 avg_us=1 max_us=4
+MEASURE METRIC name=fsm_task n=8055626 min_us=1 avg_us=4 max_us=5558380
+MEASURE METRIC name=console_task n=8055625 min_us=0 avg_us=1 max_us=1411
+MEASURE METRIC name=adc_period n=30990 min_us=85 avg_us=2496 max_us=5559837
+MEASURE METRIC name=adc_abs_jitter n=30990 min_us=0 avg_us=556 max_us=5557837
+MEASURE METRIC name=uart_reply n=3992 min_us=1404 avg_us=4992 max_us=5557224
+MEASURE METRIC name=flash_write n=22 min_us=59916 avg_us=521133 max_us=5553665
+MEASURE METRIC name=trigger_accept n=17 min_us=29116 avg_us=29763 max_us=30820
+MEASURE METRIC name=stop_response n=12 min_us=29142 avg_us=81480 max_us=206930
+MEASURE METRIC name=beam_sample_to_inspection n=19 min_us=6 avg_us=6 max_us=7
+MEASURE METRIC name=vsync_dma n=19 min_us=87107 avg_us=87107 max_us=87108
+MEASURE METRIC name=preprocess n=14 min_us=10192 avg_us=10204 max_us=10214
+MEASURE METRIC name=invoke n=14 min_us=178787 avg_us=178863 max_us=178922
+MEASURE METRIC name=inference_total n=14 min_us=188994 avg_us=189069 max_us=189133
+MEASURE METRIC name=box_cycle n=6 min_us=1007000 avg_us=1647500 max_us=4574000
+MEASURE METRIC name=stop_systick n=12 min_us=30000 avg_us=81750 max_us=207000
+MEASURE END scenario=S3

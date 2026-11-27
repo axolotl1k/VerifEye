@@ -20,6 +20,7 @@ typedef struct
 
 bool w25q64_init(w25q64_t *dev, const w25q64_ops_t *ops);
 bool w25q64_read_id(w25q64_t *dev, uint32_t *id);
+bool w25q64_sync(w25q64_t *dev);
 
 bool w25q64_erase_sector(w25q64_t *dev, uint32_t address);
 

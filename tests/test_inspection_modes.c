@@ -1,0 +1,291 @@
+#include "app.h"
+#include "app_fakes.h"
+#include "inspection.h"
+#include "unity.h"
+
+#include <string.h>
+
+void setUp(void)
+{
+    app_fakes_reset();
+    TEST_ASSERT_TRUE(app_init());
+    inspection_simulate_pass(false);
+}
+
+void tearDown(void) {}
+
+static void press_trigger(uint32_t at_ms)
+{
+    app_button_edge(false, true, at_ms);
+    app_process(at_ms + 30U);
+}
+
+static void run_first_sort(void)
+{
+    press_trigger(20U);
+    TEST_ASSERT_EQUAL_UINT8(100U, app_percent);
+    TEST_ASSERT_EQUAL_UINT16(90U, app_angle);
+    app_process(149U);
+    TEST_ASSERT_EQUAL_UINT(0U, app_sort_writes);
+    for (uint32_t now = 150U; now <= 154U; ++now) { app_process(now); }
+    TEST_ASSERT_EQUAL_UINT(1U, app_sort_writes);
+    TEST_ASSERT_EQUAL_UINT16(45U, app_angle);
+    TEST_ASSERT_FALSE(app_motor_enabled);
+}
+
+static void manual_trigger_sorts_once_and_restores_preview_light(void)
+{
+    app_adc_value = 1300U;
+    strcpy(app_uart_line, "light 37");
+    app_process(1U);
+    TEST_ASSERT_EQUAL_UINT8(37U, app_percent);
+
+    run_first_sort();
+    app_process(452U);
+    TEST_ASSERT_EQUAL_UINT16(45U, app_angle);
+    TEST_ASSERT_EQUAL_UINT8(100U, app_percent);
+    app_process(453U);
+    TEST_ASSERT_EQUAL_UINT16(90U, app_angle);
+    TEST_ASSERT_EQUAL_UINT8(37U, app_percent);
+    app_process(500U);
+    TEST_ASSERT_EQUAL_UINT(1U, app_sort_writes);
+}
+
+static void accepted_box_keeps_gate_straight(void)
+{
+    inspection_simulate_pass(true);
+    app_adc_value = 1300U;
+    press_trigger(20U);
+    for (uint32_t now = 150U; now <= 154U; ++now) { app_process(now); }
+    TEST_ASSERT_EQUAL_UINT(1U, app_sort_writes);
+    TEST_ASSERT_EQUAL_UINT16(90U, app_angle);
+}
+
+static void manual_jam_keeps_light_until_trigger_recovers_with_clear_beam(void)
+{
+    app_adc_value = 4095U;
+    run_first_sort();
+    app_process(2654U);
+    TEST_ASSERT_NOT_NULL(strstr(app_log, "state=FAULT mode=MANUAL error=ERR_CONVEYOR_JAM"));
+    TEST_ASSERT_EQUAL_UINT16(45U, app_angle);
+    TEST_ASSERT_EQUAL_UINT8(100U, app_percent);
+
+    app_button_edge(false, false, 2660U);
+    app_process(2690U);
+    press_trigger(2700U);
+    TEST_ASSERT_EQUAL_UINT16(45U, app_angle);
+
+    app_button_edge(false, false, 2731U);
+    app_process(2761U);
+    app_adc_value = 1300U;
+    press_trigger(2770U);
+    TEST_ASSERT_EQUAL_UINT16(90U, app_angle);
+    TEST_ASSERT_EQUAL_UINT8(0U, app_percent);
+    TEST_ASSERT_NOT_NULL(strstr(app_log, "state=IDLE mode=MANUAL error=NONE"));
+}
+
+static void auto_checks_beam_only_after_normal_light_returns(void)
+{
+    app_adc_value = 1600U;
+    app_button_edge(true, true, 20U);
+    app_process(50U);
+    app_button_edge(true, false, 51U);
+    app_process(81U);
+    TEST_ASSERT_EQUAL_UINT8(100U, app_percent);
+    TEST_ASSERT_FALSE(app_motor_enabled);
+    app_process(181U);
+    TEST_ASSERT_TRUE(app_motor_enabled);
+
+    app_adc_value = 4095U;
+    app_process(183U);
+    TEST_ASSERT_FALSE(app_motor_enabled);
+    TEST_ASSERT_EQUAL_UINT8(69U, app_percent);
+
+    app_adc_value = 1400U;
+    app_process(282U);
+    TEST_ASSERT_EQUAL_UINT16(90U, app_angle);
+    app_process(283U);
+    TEST_ASSERT_EQUAL_UINT8(69U, app_percent);
+    app_process(284U);
+    TEST_ASSERT_EQUAL_UINT8(100U, app_percent);
+
+    for (uint32_t now = 285U; now <= 287U; ++now) { app_process(now); }
+    TEST_ASSERT_EQUAL_UINT(1U, app_sort_writes);
+    TEST_ASSERT_EQUAL_UINT16(45U, app_angle);
+    app_process(383U);
+    TEST_ASSERT_EQUAL_UINT16(45U, app_angle);
+
+    app_adc_value = 4095U;
+    app_process(384U);
+    TEST_ASSERT_EQUAL_UINT16(45U, app_angle);
+    app_process(585U);
+    TEST_ASSERT_FALSE(app_motor_enabled);
+    app_process(586U);
+    TEST_ASSERT_TRUE(app_motor_enabled);
+    TEST_ASSERT_EQUAL_UINT16(45U, app_angle);
+    app_adc_value = 1600U;
+    app_process(588U);
+    app_process(885U);
+    TEST_ASSERT_EQUAL_UINT16(45U, app_angle);
+    app_process(886U);
+    TEST_ASSERT_EQUAL_UINT16(90U, app_angle);
+    TEST_ASSERT_TRUE(app_motor_enabled);
+    TEST_ASSERT_EQUAL_UINT8(100U, app_percent);
+    TEST_ASSERT_EQUAL_UINT(1U, app_sort_writes);
+}
+
+static void tuned_jam_timeout_applies_to_next_inspection(void)
+{
+    strcpy(app_uart_line, "tune jam_timeout 5000");
+    app_process(1U);
+    TEST_ASSERT_NOT_NULL(strstr(app_uart_output, "jam_timeout_ms=5000"));
+
+    strcpy(app_uart_line, "tune jam_timeout 600");
+    app_process(2U);
+    TEST_ASSERT_NOT_NULL(strstr(app_uart_output, "tune: OUT_OF_RANGE"));
+
+    app_adc_value = 4095U;
+    run_first_sort();
+    app_process(5153U);
+    TEST_ASSERT_NULL(strstr(app_log, "error=ERR_CONVEYOR_JAM"));
+    app_process(5154U);
+    TEST_ASSERT_NOT_NULL(strstr(app_log, "state=FAULT mode=MANUAL error=ERR_CONVEYOR_JAM"));
+}
+
+static void manual_stop_survives_release_and_restores_preview_light(void)
+{
+    app_adc_value = 1300U;
+    strcpy(app_uart_line, "light 37");
+    app_process(1U);
+    press_trigger(20U);
+    TEST_ASSERT_EQUAL_UINT8(100U, app_percent);
+    strcpy(app_uart_line, "measure start S3");
+    app_perf_ms = 55U;
+    app_perf_cycles = 55000U;
+    app_process(55U);
+    app_perf_ms = 60U;
+    app_perf_cycles = 60000U;
+    app_process(60U);
+    app_button_edge(true, true, 65U);
+    app_button_edge(true, false, 110U);
+    app_perf_ms = 120U;
+    app_perf_cycles = 120000U;
+    app_process(120U);
+    TEST_ASSERT_NOT_NULL(strstr(app_log, "state=FAULT mode=MANUAL error=ERR_STOP"));
+    TEST_ASSERT_EQUAL_UINT8(37U, app_percent);
+    TEST_ASSERT_EQUAL_UINT16(90U, app_angle);
+    strcpy(app_uart_line, "measure stop");
+    app_process(121U);
+    TEST_ASSERT_NOT_NULL(strstr(app_log, "name=stop_response n=1 min_us=55000 avg_us=55000 max_us=55000"));
+}
+
+static void tuning_applies_to_next_inspection_and_rejects_unsafe_changes(void)
+{
+    app_adc_value = 1300U;
+    strcpy(app_uart_line, "tune gate_hold 500");
+    app_process(1U);
+    strcpy(app_uart_line, "tune motor_release 2000");
+    app_process(2U);
+    TEST_ASSERT_NOT_NULL(strstr(app_uart_output, "tune: OUT_OF_RANGE"));
+    strcpy(app_uart_line, "tune motor_settle 150");
+    app_process(3U);
+    strcpy(app_uart_line, "tune motor_release 450");
+    app_process(4U);
+    strcpy(app_uart_line, "tune light_settle 120");
+    app_process(5U);
+    strcpy(app_uart_line, "tune angles 92 55 88");
+    app_process(6U);
+    app_uart_output[0] = '\0';
+    strcpy(app_uart_line, "tune angles 88 88 88");
+    app_process(7U);
+    TEST_ASSERT_NOT_NULL(strstr(app_uart_output, "tune: OUT_OF_RANGE"));
+    app_uart_output[0] = '\0';
+    strcpy(app_uart_line, "tune");
+    app_process(8U);
+    TEST_ASSERT_NOT_NULL(strstr(app_uart_output,
+        "gate_hold_ms=500 motor_settle_ms=150 motor_release_ms=450 light_settle_ms=120"));
+    TEST_ASSERT_NOT_NULL(strstr(app_uart_output, "pass_deg=92 reject_deg=55 idle_deg=88"));
+    TEST_ASSERT_EQUAL_UINT16(90U, app_angle);
+
+    press_trigger(20U);
+    strcpy(app_uart_line, "tune gate_hold 0");
+    app_process(60U);
+    TEST_ASSERT_NOT_NULL(strstr(app_uart_output, "tune: requires IDLE in MANUAL"));
+    for (uint32_t now = 165U; now < 170U; ++now) { app_process(now); }
+    TEST_ASSERT_EQUAL_UINT(0U, app_sort_writes);
+    for (uint32_t now = 170U; now <= 174U; ++now) { app_process(now); }
+    TEST_ASSERT_EQUAL_UINT(1U, app_sort_writes);
+    TEST_ASSERT_EQUAL_UINT16(55U, app_angle);
+    app_process(672U);
+    TEST_ASSERT_EQUAL_UINT16(55U, app_angle);
+    app_process(673U);
+    TEST_ASSERT_EQUAL_UINT16(88U, app_angle);
+}
+
+static void run_auto_until_failed_defect_write(storage_result_t error)
+{
+    app_adc_value = 1200U;
+    app_button_edge(true, true, 20U);
+    app_process(50U);
+    app_button_edge(true, false, 51U);
+    app_process(81U);
+    app_process(181U);
+    TEST_ASSERT_TRUE(app_motor_enabled);
+    app_adc_value = 4095U;
+    app_process(183U);
+    app_check_result = error;
+    for (uint32_t now = 283U; now <= 287U; ++now) { app_process(now); }
+    TEST_ASSERT_FALSE(app_motor_enabled);
+    TEST_ASSERT_EQUAL_UINT(0U, app_sort_writes);
+    TEST_ASSERT_NOT_NULL(strstr(app_log, "state=FAULT mode=AUTO error=ERR_STORAGE"));
+}
+
+static void storage_remount_keeps_fault_latched_until_trigger(void)
+{
+    run_auto_until_failed_defect_write(STORAGE_CORRUPT);
+    TEST_ASSERT_EQUAL_UINT(1U, app_storage_remount_calls);
+    TEST_ASSERT_NOT_NULL(strstr(app_log, "remount from=UNFORMATTED_OR_CORRUPT status=OK"));
+    app_check_result = STORAGE_OK;
+    app_adc_value = 1200U;
+    app_process(390U);
+    TEST_ASSERT_FALSE(app_motor_enabled);
+    TEST_ASSERT_EQUAL_UINT(1U, app_sort_writes);
+    TEST_ASSERT_EQUAL_STRING("ERR_STORAGE", app_sort_error);
+    press_trigger(400U);
+    TEST_ASSERT_NOT_NULL(strstr(app_log, "state=IDLE mode=AUTO error=NONE"));
+    app_process(431U);
+    TEST_ASSERT_TRUE(app_motor_enabled);
+    TEST_ASSERT_EQUAL_UINT(1U, app_storage_remount_calls);
+}
+
+static void storage_remount_is_bounded_and_skips_full_flash(void)
+{
+    app_remount_result = STORAGE_CORRUPT;
+    run_auto_until_failed_defect_write(STORAGE_IO);
+    app_adc_value = 1200U;
+    app_process(390U);
+    press_trigger(400U);
+    app_process(500U);
+    TEST_ASSERT_EQUAL_UINT(1U, app_storage_remount_calls);
+    TEST_ASSERT_FALSE(app_motor_enabled);
+
+    setUp();
+    run_auto_until_failed_defect_write(STORAGE_NO_SPACE);
+    app_process(390U);
+    TEST_ASSERT_EQUAL_UINT(0U, app_storage_remount_calls);
+}
+
+int main(void)
+{
+    UNITY_BEGIN();
+    RUN_TEST(manual_trigger_sorts_once_and_restores_preview_light);
+    RUN_TEST(accepted_box_keeps_gate_straight);
+    RUN_TEST(manual_jam_keeps_light_until_trigger_recovers_with_clear_beam);
+    RUN_TEST(tuned_jam_timeout_applies_to_next_inspection);
+    RUN_TEST(auto_checks_beam_only_after_normal_light_returns);
+    RUN_TEST(manual_stop_survives_release_and_restores_preview_light);
+    RUN_TEST(tuning_applies_to_next_inspection_and_rejects_unsafe_changes);
+    RUN_TEST(storage_remount_keeps_fault_latched_until_trigger);
+    RUN_TEST(storage_remount_is_bounded_and_skips_full_flash);
+    return UNITY_END();
+}
