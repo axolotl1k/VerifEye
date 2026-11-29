@@ -98,36 +98,39 @@ static void auto_checks_beam_only_after_normal_light_returns(void)
 
     app_adc_value = 4095U;
     app_process(183U);
+    app_process(222U);
+    TEST_ASSERT_TRUE(app_motor_enabled);
+    app_process(223U);
     TEST_ASSERT_FALSE(app_motor_enabled);
     TEST_ASSERT_EQUAL_UINT8(69U, app_percent);
 
     app_adc_value = 1400U;
-    app_process(282U);
+    app_process(322U);
     TEST_ASSERT_EQUAL_UINT16(90U, app_angle);
-    app_process(283U);
+    app_process(323U);
     TEST_ASSERT_EQUAL_UINT8(69U, app_percent);
-    app_process(284U);
+    app_process(324U);
     TEST_ASSERT_EQUAL_UINT8(100U, app_percent);
 
-    for (uint32_t now = 285U; now <= 287U; ++now) { app_process(now); }
+    for (uint32_t now = 325U; now <= 327U; ++now) { app_process(now); }
     TEST_ASSERT_EQUAL_UINT(1U, app_sort_writes);
     TEST_ASSERT_EQUAL_UINT16(45U, app_angle);
-    app_process(383U);
+    app_process(423U);
     TEST_ASSERT_EQUAL_UINT16(45U, app_angle);
 
     app_adc_value = 4095U;
-    app_process(384U);
+    app_process(424U);
     TEST_ASSERT_EQUAL_UINT16(45U, app_angle);
-    app_process(585U);
+    app_process(625U);
     TEST_ASSERT_FALSE(app_motor_enabled);
-    app_process(586U);
+    app_process(626U);
     TEST_ASSERT_TRUE(app_motor_enabled);
     TEST_ASSERT_EQUAL_UINT16(45U, app_angle);
     app_adc_value = 1600U;
-    app_process(588U);
-    app_process(885U);
+    app_process(628U);
+    app_process(925U);
     TEST_ASSERT_EQUAL_UINT16(45U, app_angle);
-    app_process(886U);
+    app_process(926U);
     TEST_ASSERT_EQUAL_UINT16(90U, app_angle);
     TEST_ASSERT_TRUE(app_motor_enabled);
     TEST_ASSERT_EQUAL_UINT8(100U, app_percent);
@@ -205,6 +208,12 @@ static void tuning_applies_to_next_inspection_and_rejects_unsafe_changes(void)
     TEST_ASSERT_NOT_NULL(strstr(app_uart_output,
         "gate_hold_ms=500 motor_settle_ms=150 motor_release_ms=450 light_settle_ms=120"));
     TEST_ASSERT_NOT_NULL(strstr(app_uart_output, "pass_deg=92 reject_deg=55 idle_deg=88"));
+    TEST_ASSERT_NOT_NULL(strstr(app_uart_output, "beam_confirm_ms=40 jam_retry=1"));
+    strcpy(app_uart_line, "tune beam_confirm 0");
+    app_process(9U);
+    strcpy(app_uart_line, "tune jam_retry 0");
+    app_process(10U);
+    TEST_ASSERT_NOT_NULL(strstr(app_uart_output, "beam_confirm_ms=0 jam_retry=0"));
     TEST_ASSERT_EQUAL_UINT16(90U, app_angle);
 
     press_trigger(20U);
@@ -233,8 +242,9 @@ static void run_auto_until_failed_defect_write(storage_result_t error)
     TEST_ASSERT_TRUE(app_motor_enabled);
     app_adc_value = 4095U;
     app_process(183U);
+    app_process(223U);
     app_check_result = error;
-    for (uint32_t now = 283U; now <= 287U; ++now) { app_process(now); }
+    for (uint32_t now = 323U; now <= 327U; ++now) { app_process(now); }
     TEST_ASSERT_FALSE(app_motor_enabled);
     TEST_ASSERT_EQUAL_UINT(0U, app_sort_writes);
     TEST_ASSERT_NOT_NULL(strstr(app_log, "state=FAULT mode=AUTO error=ERR_STORAGE"));

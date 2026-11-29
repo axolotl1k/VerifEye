@@ -642,6 +642,91 @@ static void auto_motor_waits_for_capture_and_stops_on_jam(void)
     TEST_ASSERT_FALSE(motor_enabled);
 }
 
+static void auto_ignores_short_beam_blocks_while_running(void)
+{
+    fsm.config.beam_confirm_ms = 40U;
+    input.toggle_mode = true;
+    tick(0U);
+    input.sensor_raw = 600U;
+    tick(10U);
+    tick(49U);
+    TEST_ASSERT_TRUE(motor_enabled);
+    TEST_ASSERT_EQUAL(INS_IDLE, fsm.state);
+    input.sensor_raw = 2000U;
+    tick(50U);
+    TEST_ASSERT_EQUAL_UINT32(0U, fsm.record.sequence);
+    TEST_ASSERT_EQUAL_UINT(0U, requests);
+
+    input.sensor_raw = 600U;
+    tick(60U);
+    tick(99U);
+    TEST_ASSERT_TRUE(motor_enabled);
+    tick(100U);
+    TEST_ASSERT_FALSE(motor_enabled);
+    TEST_ASSERT_EQUAL(INS_LIGHT_PREPARE, fsm.state);
+    TEST_ASSERT_EQUAL_UINT32(60U, fsm.record.trigger_ms);
+    tick(110U);
+    TEST_ASSERT_EQUAL_UINT(1U, requests);
+}
+
+static void begin_jam_retry(void)
+{
+    fsm.config.jam_retry_enabled = true;
+    fsm.config.motor_release_ms = 300U;
+    input.toggle_mode = true;
+    tick(0U);
+    input.sensor_raw = 600U;
+    tick(1U);
+    for (uint32_t now = 11U; now <= 16U; ++now) { tick(now); }
+    TEST_ASSERT_EQUAL(INS_WAIT_CLEAR, fsm.state);
+    tick(2013U);
+    TEST_ASSERT_TRUE(motor_enabled);
+    tick(2014U);
+    TEST_ASSERT_FALSE(motor_enabled);
+}
+
+static void jam_retry_preserves_the_original_deadline(void)
+{
+    begin_jam_retry();
+    tick(2113U);
+    TEST_ASSERT_FALSE(motor_enabled);
+    tick(2114U);
+    TEST_ASSERT_TRUE(motor_enabled);
+    tick(2414U);
+    TEST_ASSERT_TRUE(motor_enabled);
+    tick(2514U);
+    TEST_ASSERT_EQUAL(INS_WAIT_CLEAR, fsm.state);
+    tick(2515U);
+    TEST_ASSERT_EQUAL(INS_ERR_CONVEYOR_JAM, fsm.error);
+    TEST_ASSERT_FALSE(motor_enabled);
+    TEST_ASSERT_EQUAL_UINT(1U, requests);
+}
+
+static void jam_retry_recovers_if_the_beam_clears(void)
+{
+    begin_jam_retry();
+    tick(2114U);
+    TEST_ASSERT_TRUE(motor_enabled);
+    input.sensor_raw = 2000U;
+    tick(2115U);
+    tick(2414U);
+    TEST_ASSERT_EQUAL(INS_IDLE, fsm.state);
+    TEST_ASSERT_EQUAL(INS_ERR_NONE, fsm.error);
+    TEST_ASSERT_TRUE(motor_enabled);
+    TEST_ASSERT_EQUAL_UINT(1U, stores);
+}
+
+static void stop_cancels_jam_retry(void)
+{
+    begin_jam_retry();
+    input.stop = true;
+    tick(2050U);
+    input.stop = false;
+    tick(2114U);
+    TEST_ASSERT_EQUAL(INS_ERR_STOP, fsm.error);
+    TEST_ASSERT_FALSE(motor_enabled);
+}
+
 static void auto_motor_requires_readiness_and_stays_off_until_stop_is_acknowledged(void)
 {
     input.storage_ready = false;
@@ -752,6 +837,10 @@ int main(void)
     RUN_TEST(untrusted_predictions_never_move_the_gate);
     RUN_TEST(active_inspection_faults_if_storage_is_lost);
     RUN_TEST(auto_motor_waits_for_capture_and_stops_on_jam);
+    RUN_TEST(auto_ignores_short_beam_blocks_while_running);
+    RUN_TEST(jam_retry_preserves_the_original_deadline);
+    RUN_TEST(jam_retry_recovers_if_the_beam_clears);
+    RUN_TEST(stop_cancels_jam_retry);
     RUN_TEST(auto_motor_requires_readiness_and_stays_off_until_stop_is_acknowledged);
     RUN_TEST(uniform_frame_is_discarded_then_retried_after_recovery);
     RUN_TEST(second_uniform_frame_raises_camera_fault_and_keeps_motor_stopped);

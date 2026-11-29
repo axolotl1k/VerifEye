@@ -53,6 +53,7 @@
 #define MOTOR_SETTLE_MS 100U
 #define MOTOR_RELEASE_MS 300U
 #define JAM_TIMEOUT_MS 2500U
+#define BEAM_CONFIRM_MS 40U
 
 static servo_t servo;
 static photoresistor_t photoresistor;
@@ -101,6 +102,8 @@ static const inspection_config_t inspection_config = {
     .motor_settle_ms = MOTOR_SETTLE_MS,
     .motor_release_ms = MOTOR_RELEASE_MS,
     .jam_timeout_ms = JAM_TIMEOUT_MS,
+    .jam_retry_enabled = true,
+    .beam_confirm_ms = BEAM_CONFIRM_MS,
 #if INFERENCE_LIVE && !defined(INSPECTION_SIMULATION)
     .capture_timeout_ms = 250U,
 #else

@@ -3,6 +3,9 @@
 #include <string.h>
 
 #define ADC_MAX 4095U
+#define JAM_RETRY_WINDOW_MS 500U
+#define JAM_RETRY_PAUSE_MS 100U
+#define JAM_RETRY_MIN_RUN_MS 100U
 
 static void enter(inspection_t *s, inspection_state_t state, uint32_t now)
 {
@@ -36,6 +39,7 @@ static void fault(inspection_t *s, inspection_error_t error, uint32_t now)
     s->error = error;
     s->error_pending = true;
     s->gate_watch = false;
+    s->beam_candidate_pending = false;
     s->io->indicate(INS_LED_FAULT);
     (void)light_off(s, now);
     enter(s, INS_FAULT, now);
@@ -100,11 +104,14 @@ static void start(inspection_t *s, const inspection_input_t *in, uint32_t now)
 {
     set_motor(s, false);
     uint32_t sequence = s->record.sequence + 1U;
-    s->record = (inspection_record_t){.sequence = sequence, .trigger_ms = now,
+    const uint32_t trigger_ms = s->automatic ? s->beam_candidate_ms : now;
+    s->record = (inspection_record_t){.sequence = sequence, .trigger_ms = trigger_ms,
                                     .prediction.marker_class = UINT8_MAX};
     s->frame = (inspection_frame_t){0};
     s->armed = false;
+    s->beam_candidate_pending = false;
     s->camera_retried = false;
+    s->jam_retried = false;
     if (!s->services->camera_available) { fault(s, INS_ERR_CAMERA_UNAVAILABLE, now); }
     else if (!s->services->inference_available) { fault(s, INS_ERR_INFERENCE_UNAVAILABLE, now); }
     else if (!in->storage_ready) { fault(s, INS_ERR_STORAGE, now); }
@@ -213,6 +220,7 @@ static void process_inference(inspection_t *s, uint32_t now)
 bool inspection_motion_config_valid(const inspection_config_t *config)
 {
     return config->settle_ms <= 1000U && config->motor_settle_ms <= 1000U &&
+           config->beam_confirm_ms <= 1000U &&
            config->gate_hold_ms < config->jam_timeout_ms &&
            config->motor_release_ms < config->jam_timeout_ms - config->gate_hold_ms &&
            config->pass_angle >= 45U && config->pass_angle <= 135U &&
@@ -290,20 +298,26 @@ void inspection_process(inspection_t *s, const inspection_input_t *in, uint32_t 
     switch (s->state)
     {
     case INS_IDLE:
+    {
         if (in->toggle_mode) { s->automatic = !s->automatic; }
-        if (!in->console_busy && !in->beam_sample_paused &&
-            (s->automatic ? s->beam_known && s->blocked && s->armed : in->trigger))
+        const bool ready = !in->console_busy && !in->beam_sample_paused;
+        const bool candidate = s->automatic && ready && s->beam_known && s->blocked && s->armed;
+        if (candidate && !s->beam_candidate_pending) { s->beam_candidate_ms = now; }
+        s->beam_candidate_pending = candidate;
+        const bool confirmed = candidate && (uint32_t)(now - s->beam_candidate_ms) >= s->config.beam_confirm_ms;
+        if (ready && (s->automatic ? confirmed : in->trigger))
         {
             start(s, in, now);
         }
         else
         {
-            set_motor(s, s->automatic && s->beam_known && !s->blocked &&
-                         !in->beam_sample_paused && !in->console_busy && in->storage_ready &&
+            set_motor(s, s->automatic && s->beam_known && (!s->blocked || candidate) &&
+                         ready && in->storage_ready &&
                          s->config.allowed_markers != 0U &&
                          s->services->camera_available && s->services->inference_available);
         }
         break;
+    }
     case INS_LIGHT_PREPARE:
     {
         const uint32_t settle_ms = s->automatic && s->config.motor_settle_ms > s->config.settle_ms
@@ -373,13 +387,26 @@ void inspection_process(inspection_t *s, const inspection_input_t *in, uint32_t 
         break;
     }
     case INS_WAIT_CLEAR:
-        if (in->beam_sample_paused || !s->beam_known ||
-            (uint32_t)(now - s->gate_ms) < s->config.gate_hold_ms)
+    {
+        const uint32_t elapsed = now - s->gate_ms;
+        if (in->beam_sample_paused || !s->beam_known || elapsed < s->config.gate_hold_ms)
         {
+            break;
+        }
+        const uint32_t remaining = elapsed < s->config.jam_timeout_ms ? s->config.jam_timeout_ms - elapsed : 0U;
+        if (s->automatic && s->motor_running && s->blocked && s->config.jam_retry_enabled && !s->jam_retried &&
+            (uint32_t)(now - s->motor_resumed_ms) >= s->config.motor_release_ms &&
+            remaining <= JAM_RETRY_WINDOW_MS && remaining >= JAM_RETRY_PAUSE_MS + JAM_RETRY_MIN_RUN_MS)
+        {
+            set_motor(s, false);
+            s->jam_retried = true;
+            s->jam_retry_started_ms = now;
             break;
         }
         if (s->automatic && !s->motor_running)
         {
+            if (s->jam_retried && ((uint32_t)(now - s->jam_retry_started_ms) < JAM_RETRY_PAUSE_MS ||
+                                  (s->blocked && remaining < JAM_RETRY_MIN_RUN_MS))) { break; }
             set_motor(s, true);
             s->motor_resumed_ms = now;
         }
@@ -397,6 +424,7 @@ void inspection_process(inspection_t *s, const inspection_input_t *in, uint32_t 
             }
         }
         break;
+    }
     case INS_FAULT:
         break;
     }

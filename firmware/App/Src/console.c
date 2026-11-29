@@ -370,7 +370,8 @@ static void command_tune(char *args)
 {
     static const char usage[] =
         "Usage: tune\r\n"
-        "       tune <gate_hold|motor_settle|motor_release|light_settle|jam_timeout> <ms>\r\n"
+        "       tune <gate_hold|motor_settle|motor_release|light_settle|jam_timeout|beam_confirm> <ms>\r\n"
+        "       tune jam_retry <0|1>\r\n"
         "       tune angles <pass_deg> <reject_deg> <idle_deg>\r\n";
     const char *setting = take_word(&args);
     inspection_config_t config = inspection->config;
@@ -398,38 +399,41 @@ static void command_tune(char *args)
         }
         else
         {
-            unsigned ms;
-            if (!parse_number(take_word(&args), UINT16_MAX, &ms) || *args != '\0')
+            unsigned value;
+            if (!parse_number(take_word(&args), UINT16_MAX, &value) || *args != '\0')
             {
                 reply(usage);
                 return;
             }
-            if (strcmp(setting, "gate_hold") == 0) { config.gate_hold_ms = ms; }
-            else if (strcmp(setting, "motor_settle") == 0) { config.motor_settle_ms = ms; }
-            else if (strcmp(setting, "motor_release") == 0) { config.motor_release_ms = ms; }
-            else if (strcmp(setting, "light_settle") == 0) { config.settle_ms = ms; }
-            else if (strcmp(setting, "jam_timeout") == 0) { config.jam_timeout_ms = ms; }
+            if (strcmp(setting, "gate_hold") == 0) { config.gate_hold_ms = value; }
+            else if (strcmp(setting, "motor_settle") == 0) { config.motor_settle_ms = value; }
+            else if (strcmp(setting, "motor_release") == 0) { config.motor_release_ms = value; }
+            else if (strcmp(setting, "light_settle") == 0) { config.settle_ms = value; }
+            else if (strcmp(setting, "jam_timeout") == 0) { config.jam_timeout_ms = value; }
+            else if (strcmp(setting, "beam_confirm") == 0) { config.beam_confirm_ms = value; }
+            else if (strcmp(setting, "jam_retry") == 0 && value <= 1U) { config.jam_retry_enabled = value != 0U; }
             else { reply(usage); return; }
         }
         if (!inspection_motion_config_valid(&config))
         {
             reply("tune: OUT_OF_RANGE (angles 45..135, distinct pass/reject; "
-                  "settle <= 1000 ms; gate_hold + motor_release < jam_timeout)\r\n");
+                  "settle and beam_confirm <= 1000 ms; gate_hold + motor_release < jam_timeout)\r\n");
             return;
         }
         inspection->config = config;
     }
 
-    char line[192];
+    char line[240];
     (void)snprintf(line, sizeof(line),
                    "tune: gate_hold_ms=%" PRIu32 " motor_settle_ms=%" PRIu32
                    " motor_release_ms=%" PRIu32 " light_settle_ms=%" PRIu32
                    " jam_timeout_ms=%" PRIu32 "\r\n"
-                   "tune: pass_deg=%u reject_deg=%u idle_deg=%u\r\n",
+                   "tune: pass_deg=%u reject_deg=%u idle_deg=%u\r\n"
+                   "tune: beam_confirm_ms=%" PRIu32 " jam_retry=%u\r\n",
                    config.gate_hold_ms, config.motor_settle_ms, config.motor_release_ms,
                    config.settle_ms, config.jam_timeout_ms,
                    (unsigned)config.pass_angle, (unsigned)config.reject_angle,
-                   (unsigned)config.neutral_angle);
+                   (unsigned)config.neutral_angle, config.beam_confirm_ms, (unsigned)config.jam_retry_enabled);
     reply(line);
 }
 
@@ -681,7 +685,8 @@ static void dispatch(char *line)
               "write <file> <text> | append <file> <text> | mv <file> <new-path>\r\n"
               "rm confirm <file> | rmdir confirm <empty-directory> | format\r\n"
               "storage test | gate <angle> | snap | stats [reset] | echo [text] | light <0..100|on|off>\r\n"
-              "tune | tune <gate_hold|motor_settle|motor_release|light_settle|jam_timeout> <ms>\r\n"
+              "tune | tune <gate_hold|motor_settle|motor_release|light_settle|jam_timeout|beam_confirm> <ms>\r\n"
+              "tune jam_retry <0|1>\r\n"
               "tune angles <pass_deg> <reject_deg> <idle_deg>\r\n"
               "measure start <S1|S2|S3> | measure stop\r\n");
 #ifdef INSPECTION_SIMULATION

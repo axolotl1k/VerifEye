@@ -675,8 +675,9 @@ static void test_auto_shared_led_waits_for_a_clear_beam(void)
     app_process(173U);
     app_adc_value = 4050U;
     app_process(175U);
+    app_process(215U);
     expect_log("state=FAULT mode=AUTO error=ERR_CAMERA_UNAVAILABLE");
-    app_process(177U);
+    app_process(217U);
     TEST_ASSERT_EQUAL_UINT(1U, app_sort_writes);
     TEST_ASSERT_EQUAL_UINT8(100U, app_percent);
     TEST_ASSERT_EQUAL_UINT16(90U, app_angle);
