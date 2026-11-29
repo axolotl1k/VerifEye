@@ -60,6 +60,16 @@ void measurements_record(measurement_t metric, uint32_t value)
     ++stats->count;
 }
 
+void measurements_flash_write(uint32_t started_ms, uint32_t started_cycles, uint32_t elapsed_cycles)
+{
+    if (!run.running || started_ms - run.start_ms > INT32_MAX ||
+        (started_ms == run.start_ms && (int32_t)(started_cycles - run.start_cycles) < 0))
+    {
+        return;
+    }
+    measurements_record(MEASURE_FLASH, elapsed_cycles);
+}
+
 uint32_t measurements_mark(void)
 {
     return run.running ? platform_perf_cycles() : 0U;

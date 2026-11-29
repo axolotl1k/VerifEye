@@ -20,6 +20,7 @@ uint32_t measurements_mark(void);
 uint32_t measurements_task_end(measurement_t task, uint32_t started);
 uint32_t measurements_adc_start(uint32_t now_ms);
 void measurements_record(measurement_t metric, uint32_t value);
+void measurements_flash_write(uint32_t started_ms, uint32_t started_cycles, uint32_t elapsed_cycles);
 void measurements_reaction(measurement_t metric, uint32_t edge_ms, uint32_t edge_cycles);
 void measurements_cycle_complete(uint32_t triggered_ms);
 

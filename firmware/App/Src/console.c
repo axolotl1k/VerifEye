@@ -1,4 +1,5 @@
 #include "console.h"
+#include "storage_work.h"
 #include "measurements.h"
 #include "platform_uart.h"
 
@@ -649,17 +650,53 @@ static void command_marker(char *args)
     }
 }
 
-static bool inspection_uses_devices(const char *command)
+static bool uses_storage(const char *command)
 {
     static const char *const commands[] = {
         "ls", "cd", "cat", "mkdir", "write", "append", "mv", "rm", "rmdir",
-        "format", "gate", "snap", "storage", "light"
+        "format", "storage"
     };
     for (size_t i = 0U; i < sizeof(commands) / sizeof(commands[0]); ++i)
     {
         if (strcmp(command, commands[i]) == 0) { return true; }
     }
     return false;
+}
+
+typedef struct {
+    const char *name;
+    char *args;
+    bool format_armed;
+} storage_command_t;
+
+static void dispatch_storage(void *argument)
+{
+    const storage_command_t *request = argument;
+    const char *command = request->name;
+    char *args = request->args;
+    if (strcmp(command, "ls") == 0 || strcmp(command, "cat") == 0 ||
+        strcmp(command, "cd") == 0 || strcmp(command, "mkdir") == 0)
+    {
+        command_path(command, args);
+    }
+    else if (strcmp(command, "write") == 0 || strcmp(command, "append") == 0)
+    {
+        command_write(command, args);
+    }
+    else if (strcmp(command, "mv") == 0) { command_move(args); }
+    else if (strcmp(command, "rm") == 0 || strcmp(command, "rmdir") == 0) { command_remove(command, args); }
+    else if (strcmp(command, "format") == 0) { command_format(args, request->format_armed); }
+    else if (strcmp(command, "storage") == 0 && strcmp(args, "test") == 0)
+    {
+        result("storage test /logs/check.txt", storage_write_check());
+    }
+}
+
+static void stream_storage(void *argument)
+{
+    (void)argument;
+    if (stream == STREAM_FILE) { stream_file(); }
+    else { stream_directory(); }
 }
 
 static void dispatch(char *line)
@@ -670,12 +707,19 @@ static void dispatch(char *line)
     const char *command = take_word(&args);
 
     if (*command == '\0') { return; }
-    if (!inspection_quiescent(inspection) && inspection_uses_devices(command))
+    const bool storage_command = uses_storage(command);
+    if (!inspection_quiescent(inspection) && (storage_command || strcmp(command, "gate") == 0 ||
+        strcmp(command, "snap") == 0 || strcmp(command, "light") == 0))
     {
         result(command, STORAGE_BUSY);
         return;
     }
-    if (strcmp(command, "help") == 0 && *args == '\0')
+    if (storage_command)
+    {
+        storage_command_t request = {.name = command, .args = args, .format_armed = armed};
+        if (!storage_work_call(dispatch_storage, &request)) { result(command, STORAGE_BUSY); }
+    }
+    else if (strcmp(command, "help") == 0 && *args == '\0')
     {
         reply("help | status | pwd | cd [dir] | ls [dir] | cat <file> | mkdir <dir>\r\n"
               "write <file> <text> | append <file> <text> | mv <file> <new-path>\r\n"
@@ -702,18 +746,6 @@ static void dispatch(char *line)
         reply(current_dir);
         reply("\r\n");
     }
-    else if (strcmp(command, "ls") == 0 || strcmp(command, "cat") == 0 ||
-             strcmp(command, "cd") == 0 || strcmp(command, "mkdir") == 0)
-    {
-        command_path(command, args);
-    }
-    else if (strcmp(command, "write") == 0 || strcmp(command, "append") == 0)
-    {
-        command_write(command, args);
-    }
-    else if (strcmp(command, "mv") == 0) { command_move(args); }
-    else if (strcmp(command, "rm") == 0 || strcmp(command, "rmdir") == 0) { command_remove(command, args); }
-    else if (strcmp(command, "format") == 0) { command_format(args, armed); }
     else if (strcmp(command, "marker") == 0 && has_real_inference()) { command_marker(args); }
     else if (strcmp(command, "tune") == 0) { command_tune(args); }
     else if (strcmp(command, "gate") == 0) { command_gate(args); }
@@ -722,10 +754,6 @@ static void dispatch(char *line)
     else if (strcmp(command, "status") == 0) { command_status(args); }
     else if (strcmp(command, "stats") == 0) { command_stats(args); }
     else if (strcmp(command, "measure") == 0) { command_measure(args); }
-    else if (strcmp(command, "storage") == 0 && strcmp(args, "test") == 0)
-    {
-        result("storage test /logs/check.txt", storage_write_check());
-    }
 }
 
 void console_init(storage_result_t *status, inspection_t *machine,
@@ -755,8 +783,7 @@ bool console_snapshot_active(void)
 
 void console_process(void)
 {
-    if (stream == STREAM_FILE) { stream_file(); }
-    else if (stream == STREAM_DIRECTORY) { stream_directory(); }
+    if (stream == STREAM_FILE || stream == STREAM_DIRECTORY) { (void)storage_work_call(stream_storage, NULL); }
     else if (stream == STREAM_SNAPSHOT_WAIT) { start_snapshot_preview(); }
     else if (stream == STREAM_SNAPSHOT_PREVIEW) { stream_snapshot_row(); }
     else

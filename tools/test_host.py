@@ -33,6 +33,7 @@ def main():
         "app": ["firmware/Devices/Src/button.c", "firmware/App/Src/app.c",
                 "firmware/App/Src/console.c", "firmware/App/Src/inspection.c",
                 "firmware/App/Src/measurements.c",
+                "firmware/App/Src/storage_work.c",
                 "firmware/App/Src/inspection_services.c",
                 "tests/test_app.c", "tests/support/app_fakes.c"],
         "inspection": ["firmware/App/Src/inspection.c", "tests/test_inspection.c"],
