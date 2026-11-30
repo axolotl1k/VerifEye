@@ -61,6 +61,26 @@ static void accepted_box_keeps_gate_straight(void)
     TEST_ASSERT_EQUAL_UINT16(90U, app_angle);
 }
 
+static void manual_inspection_waits_for_a_fresh_task_sample(void)
+{
+    const unsigned adc_reads = app_adc_reads;
+    app_adc_sample_t sample = {.sampled_ms = 50U, .raw = 1300U, .ok = true};
+    app_button_edge(false, true, 20U);
+    app_process_with_adc(50U, &sample);
+    sample.sampled_ms = 149U;
+    app_process_with_adc(150U, &sample);
+    TEST_ASSERT_NULL(strstr(app_log, "ERR_SENSOR_UNCALIBRATED"));
+    TEST_ASSERT_EQUAL_UINT(0U, app_sort_writes);
+
+    for (uint32_t now = 151U; now <= 155U; ++now)
+    {
+        sample.sampled_ms = now;
+        app_process_with_adc(now, &sample);
+    }
+    TEST_ASSERT_EQUAL_UINT(1U, app_sort_writes);
+    TEST_ASSERT_EQUAL_UINT(adc_reads, app_adc_reads);
+}
+
 static void manual_jam_keeps_light_until_trigger_recovers_with_clear_beam(void)
 {
     app_adc_value = 4095U;
@@ -290,6 +310,7 @@ int main(void)
     UNITY_BEGIN();
     RUN_TEST(manual_trigger_sorts_once_and_restores_preview_light);
     RUN_TEST(accepted_box_keeps_gate_straight);
+    RUN_TEST(manual_inspection_waits_for_a_fresh_task_sample);
     RUN_TEST(manual_jam_keeps_light_until_trigger_recovers_with_clear_beam);
     RUN_TEST(tuned_jam_timeout_applies_to_next_inspection);
     RUN_TEST(auto_checks_beam_only_after_normal_light_returns);

@@ -3,6 +3,7 @@
 #include "platform_uart.h"
 
 #include <inttypes.h>
+#include <stdatomic.h>
 #include <stdio.h>
 
 typedef struct {
@@ -24,7 +25,8 @@ static struct {
     uint64_t task_cycles;
     uint32_t hz, start_ms, start_cycles, last_loop, last_adc, last_adc_ms, adc_missed;
     char scenario;
-    bool running, adc_seen;
+    atomic_bool running;
+    bool adc_seen;
 } run;
 
 bool measurements_active(void)
@@ -109,6 +111,14 @@ uint32_t measurements_adc_start(uint32_t now_ms)
     run.last_adc = now;
     run.last_adc_ms = now_ms;
     run.adc_seen = true;
+    return now;
+}
+
+uint32_t measurements_adc_end(uint32_t started)
+{
+    const uint32_t now = platform_perf_cycles();
+    /* The app sections already include any time spent preempted by ADC. */
+    measurements_record(MEASURE_ADC, now - started);
     return now;
 }
 

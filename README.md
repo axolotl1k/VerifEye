@@ -15,11 +15,11 @@ make monitor PORT=COM3
 
 ## FreeRTOS у ЛР4
 
-`make build` збирає прошивку з [FreeRTOS Kernel V11.2.0](firmware/Middlewares/FreeRTOS/README.md) і портом GCC для Cortex-M7. Після ініціалізації задача `VerifEye` запускає наявний `app_process()` і після кожного проходу блокується на один тік. Перший запуск задачі позначається рядком `RTOS READY` на USART3.
+`make build` збирає прошивку з [FreeRTOS Kernel V11.2.0](firmware/Middlewares/FreeRTOS/README.md) і портом GCC для Cortex-M7. Код запуску задач лежить у `firmware/RTOS`. Задача `ADC` зчитує фоторезистор кожні 2 мс. Задача `VerifEye` приймає останню вибірку, виконує прикладну логіку й після кожного проходу блокується на один тік. Перший запуск задачі позначається рядком `RTOS READY` на USART3.
 
 SysTick задає тік FreeRTOS на 1 кГц. `HAL_GetTick()` і тайм-аути драйверів використовують TIM6. Ці обробники підключені у вихідному коді через `FreeRTOSConfig.h` і `platform_hal_timebase.c`. Після регенерації з `firmware.ioc` збережи ручне підключення та перевір, що CubeMX не додав власні `SVC_Handler`, `PendSV_Handler` і `SysTick_Handler`.
 
-Запуск в одній задачі зберігає послідовність роботи ЛР3. `MEASURE MEMORY` показує стек MSP та heap бібліотеки C. Стек задачі й heap FreeRTOS потрібно виміряти окремо під час прогонів ЛР4. [Базова лінія ЛР3](docs/baseline-lab4.md).
+`MEASURE MEMORY` показує стек MSP та heap бібліотеки C. Стеки задач і heap FreeRTOS потрібно виміряти окремо під час прогонів ЛР4. [Базова лінія ЛР3](docs/baseline-lab4.md).
 
 ## Консоль LittleFS
 

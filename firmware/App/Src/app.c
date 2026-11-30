@@ -608,7 +608,28 @@ bool app_init(void)
     return servo_ok && uart_ok && report_ok && inspection_ok;
 }
 
-void app_process(uint32_t now_ms)
+static app_adc_sample_t read_adc(uint32_t now_ms, bool dedicated_task)
+{
+    app_adc_sample_t sample = {.sampled_ms = now_ms};
+    const uint32_t started = measurements_adc_start(now_ms);
+    uint16_t voltage_mv;
+    sample.ok = photoresistor_read(&photoresistor, &sample.raw, &voltage_mv);
+    sample.sampled_cycles = dedicated_task ? measurements_adc_end(started) : measurements_task_end(MEASURE_ADC, started);
+    return sample;
+}
+
+app_adc_sample_t app_adc_sample(uint32_t now_ms)
+{
+    return read_adc(now_ms, true);
+}
+
+static bool adc_settled(uint32_t now_ms, uint32_t started_ms, uint32_t delay_ms, const app_adc_sample_t *sample)
+{
+    const uint32_t elapsed = now_ms - started_ms;
+    return elapsed >= delay_ms && (sample == NULL || now_ms - sample->sampled_ms <= elapsed - delay_ms);
+}
+
+static void process(uint32_t now_ms, const app_adc_sample_t *sample)
 {
     uint32_t section_started = measurements_loop_start(now_ms);
 #ifndef INSPECTION_SIMULATION
@@ -619,31 +640,37 @@ void app_process(uint32_t now_ms)
 #endif
     (void)measurements_task_end(MEASURE_DIAGNOSTICS, section_started);
 
-    if (beam_light_settling && (uint32_t)(now_ms - beam_light_started_ms) >= BEAM_LIGHT_SETTLE_MS)
+    if (beam_light_settling && adc_settled(now_ms, beam_light_started_ms, BEAM_LIGHT_SETTLE_MS, sample))
     {
         beam_light_settling = false;
         select_beam_thresholds(true);
     }
     if (auto_light_state == AUTO_LIGHT_RESTORING &&
-        (uint32_t)(now_ms - beam_light_restored_ms) >= BEAM_LIGHT_SETTLE_MS)
+        adc_settled(now_ms, beam_light_restored_ms, BEAM_LIGHT_SETTLE_MS, sample))
     {
         auto_light_state = AUTO_LIGHT_FIXED;
         sensor_sampled = false;
     }
-    if (manual_inspection_light && inspection.state == INS_LIGHT_PREPARE &&
-        !inspection.config.sensor_calibrated &&
-        (uint32_t)(now_ms - inspection.entered_ms) >= inspection.config.settle_ms)
+    const bool manual_settling = manual_inspection_light && inspection.state == INS_LIGHT_PREPARE &&
+                                 !inspection.config.sensor_calibrated;
+    if (manual_settling && adc_settled(now_ms, inspection.entered_ms, inspection.config.settle_ms, sample))
     {
         select_beam_thresholds(true);
     }
-    if (!sensor_sampled || (uint32_t)(now_ms - last_adc_ms) >= 2U)
+    const bool awaiting_manual_sample = sample != NULL && manual_settling && !inspection.config.sensor_calibrated;
+    app_adc_sample_t polled;
+    if (sample == NULL && (!sensor_sampled || now_ms - last_adc_ms >= APP_ADC_PERIOD_MS))
     {
-        const uint32_t started = measurements_adc_start(now_ms);
-        uint16_t voltage_mv;
-        sensor_ok = photoresistor_read(&photoresistor, &sensor_raw, &voltage_mv) && sensor_raw <= 4095U;
-        adc_sample_cycles = measurements_task_end(MEASURE_ADC, started);
+        polled = read_adc(now_ms, false);
+        sample = &polled;
+    }
+    if (sample != NULL)
+    {
+        sensor_ok = sample->ok;
+        if (sensor_ok) { sensor_raw = sample->raw; }
+        adc_sample_cycles = sample->sampled_cycles;
         sensor_sampled = true;
-        last_adc_ms = now_ms;
+        last_adc_ms = sample->sampled_ms;
     }
 
     section_started = measurements_mark();
@@ -691,7 +718,7 @@ void app_process(uint32_t now_ms)
     }
     const inspection_input_t input = {
         .sensor_ok = sensor_ok,
-        .beam_sample_paused = auto_light_state != AUTO_LIGHT_FIXED,
+        .beam_sample_paused = auto_light_state != AUTO_LIGHT_FIXED || awaiting_manual_sample,
         .storage_ready = storage_state == STORAGE_OK && !platform_storage_read_only(),
         .console_busy = console_busy() || diagnostic_busy,
         .trigger = trigger_pressed,
@@ -741,4 +768,14 @@ void app_process(uint32_t now_ms)
     console_process();
     (void)measurements_task_end(MEASURE_CLI, section_started);
     if (inspection.state == INS_IDLE && previous_storage != storage_state) { inspection_led(INS_LED_IDLE); }
+}
+
+void app_process_with_adc(uint32_t now_ms, const app_adc_sample_t *sample)
+{
+    process(now_ms, sample);
+}
+
+void app_process(uint32_t now_ms)
+{
+    process(now_ms, NULL);
 }

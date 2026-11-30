@@ -320,6 +320,7 @@ void inspection_process(inspection_t *s, const inspection_input_t *in, uint32_t 
     }
     case INS_LIGHT_PREPARE:
     {
+        if (!s->automatic && in->beam_sample_paused) { break; }
         const uint32_t settle_ms = s->automatic && s->config.motor_settle_ms > s->config.settle_ms
                                        ? s->config.motor_settle_ms : s->config.settle_ms;
         if ((uint32_t)(now - s->entered_ms) >= settle_ms)

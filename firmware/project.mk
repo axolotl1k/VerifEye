@@ -4,7 +4,7 @@
 OWN_C_SOURCES := $(wildcard Platform/Src/*.c) \
                  $(wildcard Devices/Src/*.c) \
                  $(wildcard App/Src/*.c) \
-                 Core/Src/freertos_startup.c
+                 $(wildcard RTOS/Src/*.c)
 
 ifeq ($(INSPECTION_SIMULATION),1)
 override BUILD_DIR := build/inspection-sim
@@ -21,7 +21,7 @@ FREERTOS_DIR := Middlewares/FreeRTOS
 FREERTOS_PORT := $(FREERTOS_DIR)/portable/GCC/ARM_CM7/r0p1
 C_SOURCES += $(wildcard $(FREERTOS_DIR)/*.c) $(FREERTOS_PORT)/port.c \
              $(FREERTOS_DIR)/portable/MemMang/heap_4.c
-C_INCLUDES += -I$(FREERTOS_DIR)/include -I$(FREERTOS_PORT)
+C_INCLUDES += -IRTOS/Inc -I$(FREERTOS_DIR)/include -I$(FREERTOS_PORT)
 
 C_INCLUDES += \
 -IPlatform/Inc \
