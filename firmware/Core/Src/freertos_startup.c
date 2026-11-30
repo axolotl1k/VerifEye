@@ -1,4 +1,5 @@
 #include "freertos_startup.h"
+#include "freertos_console.h"
 #include "freertos_storage.h"
 
 #include "FreeRTOS.h"
@@ -24,7 +25,8 @@ static void app_task(void *argument)
 
 void freertos_start(void)
 {
-    if (freertos_storage_start() && xTaskCreate(app_task, "VerifEye", APP_STACK_WORDS, NULL,
+    if (freertos_storage_start() && freertos_console_start() &&
+        xTaskCreate(app_task, "VerifEye", APP_STACK_WORDS, NULL,
                                                tskIDLE_PRIORITY + 2U, NULL) == pdPASS) {
         vTaskStartScheduler();
     }

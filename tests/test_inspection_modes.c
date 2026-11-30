@@ -279,7 +279,12 @@ static void storage_remount_is_bounded_and_skips_full_flash(void)
 
 static unsigned storage_wakeups;
 static void wake_storage(void) { ++storage_wakeups; }
-static void run_console_job(void) { TEST_ASSERT_TRUE(storage_work_process()); }
+static void run_console_job(void)
+{
+    storage_work_result_t completion;
+    TEST_ASSERT_TRUE(storage_work_process());
+    TEST_ASSERT_FALSE(storage_work_take_result(&completion));
+}
 static void mark_console_job(void *argument) { *(bool *)argument = true; }
 
 static void storage_worker_serializes_records_remount_and_console_access(void)

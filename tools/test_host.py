@@ -37,6 +37,7 @@ def main():
                 "firmware/App/Src/inspection_services.c",
                 "tests/test_app.c", "tests/support/app_fakes.c"],
         "inspection": ["firmware/App/Src/inspection.c", "tests/test_inspection.c"],
+        "platform_uart": ["firmware/Platform/Src/platform_uart.c", "tests/test_platform_uart.c"],
         "button_exti": ["firmware/Devices/Src/button.c",
                         "firmware/Platform/Src/platform_buttons.c", "tests/test_button_exti.c"],
     }
@@ -76,6 +77,8 @@ def main():
                 extra += ["-DINSPECTION_SIMULATION=1"]
             if group == "platform_camera":
                 extra += ["-Itests/support/camera_hal"]
+            if group == "platform_uart":
+                extra += ["-Itests/support/uart_hal"]
             if group == "button_exti":
                 extra += ["-Itests/support/buttons_hal"]
             subprocess.run([args.cc, *includes, *flags, *extra, "-c", source, "-o", str(obj)],

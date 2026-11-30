@@ -3,6 +3,7 @@
 #include "platform_uart.h"
 
 #include <inttypes.h>
+#include <stdatomic.h>
 #include <stdio.h>
 
 typedef struct {
@@ -24,7 +25,8 @@ static struct {
     uint64_t task_cycles;
     uint32_t hz, start_ms, start_cycles, last_loop, last_adc, last_adc_ms, adc_missed;
     char scenario;
-    bool running, adc_seen;
+    atomic_bool running;
+    bool adc_seen;
 } run;
 
 bool measurements_active(void)
@@ -68,6 +70,15 @@ void measurements_flash_write(uint32_t started_ms, uint32_t started_cycles, uint
         return;
     }
     measurements_record(MEASURE_FLASH, elapsed_cycles);
+}
+
+void measurements_console_done(uint32_t started_cycles, bool reply_complete, uint32_t received_cycles)
+{
+    const uint32_t finished = platform_perf_cycles();
+    const uint32_t lock = platform_perf_lock();
+    measurements_record(MEASURE_CLI, finished - started_cycles);
+    if (reply_complete) { measurements_record(MEASURE_UART_REPLY, finished - received_cycles); }
+    platform_perf_unlock(lock);
 }
 
 uint32_t measurements_mark(void)
@@ -175,6 +186,7 @@ bool measurements_stop(void)
     printf("MEASURE UART overflow_lines=%" PRIu32 " dropped_lines=%" PRIu32 " rx_errors=%" PRIu32 "\r\n",
            uart.overflow_lines - run.initial_uart.overflow_lines,
            uart.dropped_lines - run.initial_uart.dropped_lines, uart.rx_errors - run.initial_uart.rx_errors);
+    printf("MEASURE UART_QUEUE full_lines=%" PRIu32 "\r\n", uart.queue_full_lines - run.initial_uart.queue_full_lines);
     for (unsigned i = 0; i < MEASURE_COUNT; ++i)
     {
         const samples_t *metric = &run.stats[i];

@@ -479,6 +479,8 @@ bool platform_uart_read_line(char* buffer, size_t capacity, uint32_t *received_a
 }
 
 uint32_t platform_perf_cycles(void) { return app_perf_cycles; }
+uint32_t platform_perf_lock(void) { return 0U; }
+void platform_perf_unlock(uint32_t state) { (void)state; }
 uint32_t platform_perf_ms(void) { return app_perf_ms; }
 uint32_t platform_perf_clock_hz(void) { return 1000000U; }
 platform_perf_memory_t platform_perf_memory(void)

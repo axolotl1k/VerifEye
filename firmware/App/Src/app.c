@@ -743,8 +743,7 @@ void app_process(uint32_t now_ms)
 
     recover_storage(input.console_busy);
     storage_result_t previous_storage = storage_state;
-    section_started = measurements_task_end(MEASURE_FSM, section_started);
-    console_process();
-    (void)measurements_task_end(MEASURE_CLI, section_started);
+    (void)measurements_task_end(MEASURE_FSM, section_started);
+    console_process_app();
     if (inspection.state == INS_IDLE && previous_storage != storage_state) { inspection_led(INS_LED_IDLE); }
 }
