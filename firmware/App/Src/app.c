@@ -31,6 +31,7 @@
 #include "platform_camera.h"
 #include "platform_uart.h"
 
+#include <stdatomic.h>
 #include <stdio.h>
 #include <string.h>
 
@@ -72,6 +73,7 @@ static button_t trigger_button;
 static button_t mode_button;
 static storage_result_t storage_state;
 static inspection_t inspection;
+static atomic_bool motion_cycle_active;
 static uint32_t last_adc_ms, mode_pressed_ms, beam_light_started_ms, beam_light_restored_ms;
 static uint32_t adc_sample_cycles, trigger_edge_cycles, mode_edge_cycles;
 static uint32_t mode_press_ms, mode_press_cycles, stop_press_ms, stop_press_cycles;
@@ -456,6 +458,7 @@ static void camera_diagnostic_poll(void)
 
 bool app_init(void)
 {
+    atomic_store(&motion_cycle_active, false);
     if (!w25q64_init(&flash, platform_flash_get_ops()))
     {
         return false;
@@ -623,6 +626,11 @@ app_adc_sample_t app_adc_sample(uint32_t now_ms)
     return read_adc(now_ms, true);
 }
 
+bool app_motion_cycle_active(void)
+{
+    return atomic_load(&motion_cycle_active);
+}
+
 static bool adc_settled(uint32_t now_ms, uint32_t started_ms, uint32_t delay_ms, const app_adc_sample_t *sample)
 {
     const uint32_t elapsed = now_ms - started_ms;
@@ -701,7 +709,18 @@ static void process(uint32_t now_ms, const app_adc_sample_t *sample)
         mode_press_cycles = mode_edge_cycles;
         mode_stop = inspection_active(&inspection);
     }
-    if (mode_button.stable && (uint32_t)(now_ms - mode_pressed_ms) >= 800U) { mode_stop = true; }
+    if (mode_button.stable && (uint32_t)(now_ms - mode_pressed_ms) >= APP_MODE_STOP_HOLD_MS)
+    {
+        mode_stop = true;
+    }
+
+    platform_motor_stop_t stop_event;
+    const bool fast_stop = platform_motor_take_stop(&stop_event);
+    if (fast_stop)
+    {
+        measurements_reaction_at(MEASURE_STOP, stop_event.edge_ms, stop_event.edge_cycles,
+                                 stop_event.stopped_ms, stop_event.stopped_cycles);
+    }
 
 #if INFERENCE_LIVE && !defined(INSPECTION_SIMULATION)
     const bool diagnostic_busy = !inspection.automatic && camera_diagnostics_busy();
@@ -709,10 +728,10 @@ static void process(uint32_t now_ms, const app_adc_sample_t *sample)
     const bool diagnostic_busy = false;
 #endif
     const bool mode_released = mode_was_pressed && !mode_button.stable;
-    const bool mode_requested = mode_released && !mode_stop && !diagnostic_busy &&
+    const bool mode_requested = mode_released && !mode_stop && !fast_stop && !diagnostic_busy &&
                                 !console_snapshot_active() && inspection.state == INS_IDLE;
     const bool toggle_mode = mode_requested && sensor_ok && prepare_mode_switch(now_ms);
-    if (manual_light_percent != 0U && !manual_inspection_light && (mode_stop || !sensor_ok))
+    if (manual_light_percent != 0U && !manual_inspection_light && (mode_stop || fast_stop || !sensor_ok))
     {
         (void)set_calibration_light(0U);
     }
@@ -722,9 +741,9 @@ static void process(uint32_t now_ms, const app_adc_sample_t *sample)
         .storage_ready = storage_state == STORAGE_OK && !platform_storage_read_only(),
         .console_busy = console_busy() || diagnostic_busy,
         .trigger = trigger_pressed,
-        .acknowledge = trigger_pressed,
+        .acknowledge = trigger_pressed && !mode.pressed,
         .toggle_mode = toggle_mode,
-        .stop = (mode_button.stable && mode_stop) ||
+        .stop = fast_stop || (mode_button.stable && mode_stop) ||
                 (mode.completed_press && inspection_active(&inspection)),
         .sensor_raw = sensor_raw,
     };
@@ -733,7 +752,7 @@ static void process(uint32_t now_ms, const app_adc_sample_t *sample)
     const inspection_error_t previous_error = inspection.error;
     const bool previous_mode = inspection.automatic;
     const inspection_state_t previous_state = inspection.state;
-    if (input.stop && previous_state != INS_FAULT && measurements_active())
+    if (input.stop && !fast_stop && previous_state != INS_FAULT && measurements_active())
     {
         const bool completed = mode.completed_press;
         stop_press_ms = completed ? mode.completed_press_at_ms : mode_press_ms;
@@ -742,6 +761,11 @@ static void process(uint32_t now_ms, const app_adc_sample_t *sample)
     }
     section_started = measurements_task_end(MEASURE_BUTTONS, section_started);
     inspection_process(&inspection, &input, now_ms);
+    atomic_store(&motion_cycle_active, inspection_active(&inspection));
+    if (previous_state == INS_FAULT && inspection.state == INS_IDLE)
+    {
+        platform_motor_acknowledge_stop();
+    }
     if (inspection.automatic && previous_state == INS_IDLE && inspection.state == INS_LIGHT_PREPARE)
     {
         measurements_reaction(MEASURE_BEAM_SAMPLE, last_adc_ms, adc_sample_cycles);

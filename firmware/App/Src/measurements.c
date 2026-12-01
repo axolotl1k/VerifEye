@@ -126,15 +126,22 @@ void measurements_reaction(measurement_t metric, uint32_t edge_ms, uint32_t edge
 {
     if (!run.running) { return; }
     const uint32_t now_cycles = platform_perf_cycles();
-    const uint32_t now_ms = platform_perf_ms();
-    const uint32_t elapsed_ms = now_ms - edge_ms;
-    if (elapsed_ms > now_ms - run.start_ms ||
+    measurements_reaction_at(metric, edge_ms, edge_cycles, platform_perf_ms(), now_cycles);
+}
+
+void measurements_reaction_at(measurement_t metric, uint32_t edge_ms, uint32_t edge_cycles,
+                              uint32_t at_ms, uint32_t at_cycles)
+{
+    if (!run.running) { return; }
+    const uint32_t elapsed_ms = at_ms - edge_ms;
+    const uint32_t run_elapsed_ms = at_ms - run.start_ms;
+    if (run_elapsed_ms > INT32_MAX || elapsed_ms > run_elapsed_ms ||
         (edge_ms == run.start_ms && (int32_t)(edge_cycles - run.start_cycles) < 0) ||
         elapsed_ms >= UINT32_MAX / (run.hz / 1000U))
     {
         return;
     }
-    measurements_record(metric, now_cycles - edge_cycles);
+    measurements_record(metric, at_cycles - edge_cycles);
     if (metric == MEASURE_STOP) { measurements_record(MEASURE_STOP_SYSTICK, elapsed_ms * 1000U); }
 }
 

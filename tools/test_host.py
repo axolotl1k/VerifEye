@@ -37,7 +37,8 @@ def main():
                 "tests/test_app.c", "tests/support/app_fakes.c"],
         "inspection": ["firmware/App/Src/inspection.c", "tests/test_inspection.c"],
         "button_exti": ["firmware/Devices/Src/button.c",
-                        "firmware/Platform/Src/platform_buttons.c", "tests/test_button_exti.c"],
+                        "firmware/Platform/Src/platform_buttons.c",
+                        "firmware/Platform/Src/platform_motor.c", "tests/test_button_exti.c"],
     }
     groups["app_bars"] = groups["app"]
     groups["app_sim"] = [

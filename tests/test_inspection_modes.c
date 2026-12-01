@@ -1,6 +1,7 @@
 #include "app.h"
 #include "app_fakes.h"
 #include "inspection.h"
+#include "platform_motor.h"
 #include "unity.h"
 
 #include <string.h>
@@ -202,6 +203,48 @@ static void manual_stop_survives_release_and_restores_preview_light(void)
     TEST_ASSERT_NOT_NULL(strstr(app_log, "name=stop_response n=1 min_us=55000 avg_us=55000 max_us=55000"));
 }
 
+static void fast_stop_measures_motor_cut_before_the_fsm_and_requires_ack(void)
+{
+    app_adc_value = 1600U;
+    app_button_edge(true, true, 20U);
+    app_process(50U);
+    app_button_edge(true, false, 51U);
+    app_process(81U);
+    app_process(181U);
+    TEST_ASSERT_TRUE(app_motor_enabled);
+
+    strcpy(app_uart_line, "measure start S3");
+    app_perf_cycles = 182000U;
+    app_process(182U);
+    app_perf_cycles = 183000U;
+    app_process(183U);
+    app_button_edge(true, true, 200U);
+    app_perf_ms = 1000U;
+    app_perf_cycles = 1000000U;
+    platform_motor_latch_stop(200U, 200000U);
+    TEST_ASSERT_FALSE(app_motor_enabled);
+
+    app_perf_ms = 1250U;
+    app_perf_cycles = 1250000U;
+    app_process(1250U);
+    TEST_ASSERT_NOT_NULL(strstr(app_log, "state=FAULT mode=AUTO error=ERR_STOP"));
+    press_trigger(1260U);
+    TEST_ASSERT_FALSE(app_motor_enabled);
+
+    app_button_edge(true, false, 1300U);
+    app_button_edge(false, false, 1300U);
+    app_process(1330U);
+    TEST_ASSERT_FALSE(app_motor_enabled);
+    press_trigger(1340U);
+    TEST_ASSERT_NOT_NULL(strstr(app_log, "state=IDLE mode=AUTO error=NONE"));
+    app_process(1371U);
+    TEST_ASSERT_TRUE(app_motor_enabled);
+
+    strcpy(app_uart_line, "measure stop");
+    app_process(1372U);
+    TEST_ASSERT_NOT_NULL(strstr(app_log, "name=stop_response n=1 min_us=800000 avg_us=800000 max_us=800000"));
+}
+
 static void tuning_applies_to_next_inspection_and_rejects_unsafe_changes(void)
 {
     app_adc_value = 1300U;
@@ -315,6 +358,7 @@ int main(void)
     RUN_TEST(tuned_jam_timeout_applies_to_next_inspection);
     RUN_TEST(auto_checks_beam_only_after_normal_light_returns);
     RUN_TEST(manual_stop_survives_release_and_restores_preview_light);
+    RUN_TEST(fast_stop_measures_motor_cut_before_the_fsm_and_requires_ack);
     RUN_TEST(tuning_applies_to_next_inspection_and_rejects_unsafe_changes);
     RUN_TEST(storage_remount_keeps_fault_latched_until_trigger);
     RUN_TEST(storage_remount_is_bounded_and_skips_full_flash);

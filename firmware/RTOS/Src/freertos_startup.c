@@ -3,13 +3,54 @@
 #include "FreeRTOS.h"
 #include "task.h"
 #include "app.h"
+#include "platform_buttons.h"
+#include "platform_motor.h"
 
 #include <stdio.h>
 
 #define APP_STACK_WORDS 2048U
 #define ADC_STACK_WORDS 256U
+#define STOP_STACK_WORDS 256U
 
 static app_adc_sample_t latest_adc;
+static TaskHandle_t stop_handle;
+
+static void wake_stop_from_isr(void)
+{
+    BaseType_t woken = pdFALSE;
+    vTaskNotifyGiveFromISR(stop_handle, &woken);
+    portYIELD_FROM_ISR(woken);
+}
+
+static void stop_task(void *argument)
+{
+    (void)argument;
+    HAL_NVIC_SetPriority(BTN_MODE_EXTI_IRQn, configLIBRARY_MAX_SYSCALL_INTERRUPT_PRIORITY, 0U);
+    platform_buttons_set_mode_wakeup(wake_stop_from_isr);
+
+    bool handled = false;
+    uint32_t handled_cycles = 0U;
+    for (;;) {
+        TickType_t wait = portMAX_DELAY;
+        taskENTER_CRITICAL();
+        const platform_button_event_t mode = platform_buttons_peek_mode();
+        if (!mode.pressed) {
+            handled = false;
+        } else if (!handled || handled_cycles != mode.changed_at_cycles) {
+            const uint32_t needed_ms = app_motion_cycle_active() ? PLATFORM_BUTTON_DEBOUNCE_MS
+                                                               : APP_MODE_STOP_HOLD_MS;
+            if (HAL_GetTick() - mode.changed_at_ms >= needed_ms) {
+                platform_motor_latch_stop(mode.changed_at_ms, mode.changed_at_cycles);
+                handled = true;
+                handled_cycles = mode.changed_at_cycles;
+            } else {
+                wait = 1U;
+            }
+        }
+        taskEXIT_CRITICAL();
+        (void)ulTaskNotifyTake(pdTRUE, wait);
+    }
+}
 
 static void adc_task(void *argument)
 {
@@ -48,7 +89,9 @@ static void app_task(void *argument)
 
 void freertos_start(void)
 {
-    if (xTaskCreate(adc_task, "ADC", ADC_STACK_WORDS, NULL,
+    if (xTaskCreate(stop_task, "STOP", STOP_STACK_WORDS, NULL,
+                    tskIDLE_PRIORITY + 3U, &stop_handle) == pdPASS &&
+        xTaskCreate(adc_task, "ADC", ADC_STACK_WORDS, NULL,
                     tskIDLE_PRIORITY + 2U, NULL) == pdPASS &&
         xTaskCreate(app_task, "VerifEye", APP_STACK_WORDS, NULL,
                     tskIDLE_PRIORITY + 1U, NULL) == pdPASS) {

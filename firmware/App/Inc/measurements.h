@@ -22,6 +22,8 @@ uint32_t measurements_adc_start(uint32_t now_ms);
 uint32_t measurements_adc_end(uint32_t started);
 void measurements_record(measurement_t metric, uint32_t value);
 void measurements_reaction(measurement_t metric, uint32_t edge_ms, uint32_t edge_cycles);
+void measurements_reaction_at(measurement_t metric, uint32_t edge_ms, uint32_t edge_cycles,
+                              uint32_t at_ms, uint32_t at_cycles);
 void measurements_cycle_complete(uint32_t triggered_ms);
 
 #endif
