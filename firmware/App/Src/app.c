@@ -3,6 +3,7 @@
 #include "inspection.h"
 #include "measurements.h"
 #include "storage.h"
+#include "storage_work.h"
 #ifndef INSPECTION_SIMULATION
 #if INFERENCE_DIAGNOSTIC
 #include "inference_diagnostic.h"
@@ -75,7 +76,7 @@ static uint32_t last_adc_ms, mode_pressed_ms, beam_light_started_ms, beam_light_
 static uint32_t adc_sample_cycles, trigger_edge_cycles, mode_edge_cycles;
 static uint32_t mode_press_ms, mode_press_cycles, stop_press_ms, stop_press_cycles;
 static bool stop_measure_pending;
-static bool storage_remount_attempted;
+static bool storage_remount_attempted, storage_remount_pending;
 static uint16_t sensor_raw;
 static bool sensor_sampled, sensor_ok, mode_stop;
 static bool manual_inspection_light, beam_light_settling;
@@ -222,7 +223,6 @@ static void inspection_led(inspection_led_t led)
 
 static inspection_result_t store_result(storage_result_t result)
 {
-    if (result == STORAGE_BUSY) { return INS_BUSY; }
     if (result == STORAGE_OK) { return INS_OK; }
     if (result == STORAGE_IO || result == STORAGE_NO_SPACE || result == STORAGE_CORRUPT ||
         result == STORAGE_READ_ONLY || result == STORAGE_NOT_MOUNTED)
@@ -234,45 +234,37 @@ static inspection_result_t store_result(storage_result_t result)
 
 static void recover_storage(bool console_active)
 {
-    if (inspection.state != INS_FAULT)
+    if (!storage_remount_pending)
     {
-        storage_remount_attempted = false;
-        return;
-    }
-    if (storage_remount_attempted || console_active || !platform_storage_mounted() ||
-        (storage_state != STORAGE_IO && storage_state != STORAGE_CORRUPT &&
-         storage_state != STORAGE_READ_ONLY))
-    {
-        return;
+        if (inspection.state != INS_FAULT)
+        {
+            storage_remount_attempted = false;
+            return;
+        }
+        if (storage_remount_attempted || console_active || !platform_storage_mounted() ||
+            (storage_state != STORAGE_IO && storage_state != STORAGE_CORRUPT &&
+             storage_state != STORAGE_READ_ONLY) || !storage_work_submit_remount())
+        {
+            return;
+        }
+        storage_remount_attempted = true;
+        storage_remount_pending = true;
     }
 
-    storage_remount_attempted = true;
+    storage_work_result_t result;
+    if (!storage_work_take_result(&result)) { return; }
+    storage_remount_pending = false;
     const storage_result_t previous = storage_state;
-    storage_state = storage_remount();
-    printf("[STORAGE] remount from=%s status=%s\r\n",
-           storage_result_text(previous), storage_result_text(storage_state));
+    storage_state = result.status;
+    printf("[STORAGE] remount from=%s status=%s duration_ms=%lu\r\n",
+           storage_result_text(previous), storage_result_text(storage_state), (unsigned long)result.elapsed_ms);
     fflush(stdout);
 }
 
 static inspection_result_t store_inspection(const inspection_record_t *record,
                                              const inspection_frame_t *frame)
 {
-    const uint32_t started = measurements_mark();
-    if (frame != NULL && record->outcome == INS_REJECT)
-    {
-        const storage_rgb565_frame_t defect = {
-            .pixels = frame->pixels, .bytes = frame->bytes, .sequence = frame->sequence,
-            .captured_ms = frame->captured_ms, .width = frame->width, .height = frame->height,
-            .stride = frame->stride,
-        };
-        storage_result_t status = storage_save_defect(&defect);
-        if (status != STORAGE_OK)
-        {
-            measurements_record(MEASURE_FLASH, measurements_mark() - started);
-            return store_result(status);
-        }
-    }
-
+    if (storage_state != STORAGE_OK || platform_storage_read_only()) { return INS_BUSY; }
     const inspection_prediction_t *prediction = &record->prediction;
     const bool has_score = prediction->valid || record->outcome == INS_REJECT;
     const storage_sort_record_t row = {
@@ -286,9 +278,25 @@ static inspection_result_t store_inspection(const inspection_record_t *record,
         .score_scale = has_score ? prediction->score_scale : 0U,
         .error_name = record->error == INS_ERR_NONE ? NULL : inspection_error_name(record->error),
     };
-    const storage_result_t status = storage_append_sort(&row);
-    measurements_record(MEASURE_FLASH, measurements_mark() - started);
-    return store_result(status);
+    storage_rgb565_frame_t defect;
+    const bool save_frame = frame != NULL && record->outcome == INS_REJECT;
+    if (save_frame)
+    {
+        defect = (storage_rgb565_frame_t){
+            .pixels = frame->pixels, .bytes = frame->bytes, .sequence = frame->sequence,
+            .captured_ms = frame->captured_ms, .width = frame->width, .height = frame->height,
+            .stride = frame->stride,
+        };
+    }
+    return storage_work_submit_record(&row, save_frame ? &defect : NULL) ? INS_OK : INS_BUSY;
+}
+
+static inspection_result_t poll_inspection_store(void)
+{
+    storage_work_result_t result;
+    if (!storage_work_take_result(&result)) { return INS_BUSY; }
+    measurements_flash_write(result.started_ms, result.started_cycles, result.elapsed_cycles);
+    return store_result(result.status);
 }
 
 static const inspection_io_t inspection_io = {
@@ -296,6 +304,7 @@ static const inspection_io_t inspection_io = {
     .gate = set_gate,
     .motor = platform_motor_set_enabled,
     .store = store_inspection,
+    .store_poll = poll_inspection_store,
     .indicate = inspection_led,
 #if INFERENCE_LIVE && !defined(INSPECTION_SIMULATION)
     .now_ms = platform_camera_now_ms,
@@ -595,7 +604,7 @@ bool app_init(void)
     mode_press_ms = mode.changed_at_ms;
     mode_press_cycles = mode.changed_at_cycles;
     stop_measure_pending = false;
-    storage_remount_attempted = false;
+    storage_remount_attempted = storage_remount_pending = false;
     const bool inspection_ok = inspection_init(&inspection, &inspection_config,
                                                services, &inspection_io);
     if (inspection_ok)
@@ -689,7 +698,7 @@ void app_process(uint32_t now_ms)
     const inspection_input_t input = {
         .sensor_ok = sensor_ok,
         .beam_sample_paused = auto_light_state != AUTO_LIGHT_FIXED,
-        .storage_ready = storage_state == STORAGE_OK && !platform_storage_read_only(),
+        .storage_ready = !storage_remount_pending && storage_state == STORAGE_OK && !platform_storage_read_only(),
         .console_busy = console_busy() || diagnostic_busy,
         .trigger = trigger_pressed,
         .acknowledge = trigger_pressed,
@@ -734,8 +743,7 @@ void app_process(uint32_t now_ms)
 
     recover_storage(input.console_busy);
     storage_result_t previous_storage = storage_state;
-    section_started = measurements_task_end(MEASURE_FSM, section_started);
-    console_process();
-    (void)measurements_task_end(MEASURE_CLI, section_started);
+    (void)measurements_task_end(MEASURE_FSM, section_started);
+    console_process_app();
     if (inspection.state == INS_IDLE && previous_storage != storage_state) { inspection_led(INS_LED_IDLE); }
 }

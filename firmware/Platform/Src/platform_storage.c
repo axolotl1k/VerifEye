@@ -2,6 +2,7 @@
 #include "flash_block.h"
 
 #include "lfs.h"
+#include <stdatomic.h>
 #include <string.h>
 
 static flash_block_t device;
@@ -11,7 +12,8 @@ static lfs_dir_t dir;
 static struct lfs_config cfg;
 static uint8_t read_cache[256], prog_cache[256], file_cache[256], lookahead[32];
 static const struct lfs_file_config file_cfg = {.buffer = file_cache};
-static bool configured, mounted, file_open, dir_open, read_only, writable;
+static bool configured, file_open, dir_open, writable;
+static atomic_bool mounted, read_only;
 
 static int bd_read(const struct lfs_config *c, lfs_block_t b, lfs_off_t off,
                    void *data, lfs_size_t size)

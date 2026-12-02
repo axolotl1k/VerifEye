@@ -13,6 +13,14 @@ make monitor PORT=COM3
 
 Для Windows утиліти можна встановити через `scripts/setup-windows.ps1`. Для команд у `make monitor` вкажи COM-порт FT232RL (USART2). Стартовий звіт і діагностику можна читати окремо через ST-LINK Virtual COM Port (USART3). Обидва порти працюють на 115200 бод, 8N1.
 
+## FreeRTOS у ЛР4
+
+`make build` збирає прошивку з [FreeRTOS Kernel V11.2.0](firmware/Middlewares/FreeRTOS/README.md) і портом GCC для Cortex-M7. Після ініціалізації задача `VerifEye` запускає наявний `app_process()` і після кожного проходу блокується на один тік. Перший запуск задачі позначається рядком `RTOS READY` на USART3.
+
+SysTick задає тік FreeRTOS на 1 кГц. `HAL_GetTick()` і тайм-аути драйверів використовують TIM6. Ці обробники підключені у вихідному коді через `FreeRTOSConfig.h` і `platform_hal_timebase.c`. Після регенерації з `firmware.ioc` збережи ручне підключення та перевір, що CubeMX не додав власні `SVC_Handler`, `PendSV_Handler` і `SysTick_Handler`.
+
+Запуск в одній задачі зберігає послідовність роботи ЛР3. `MEASURE MEMORY` показує стек MSP та heap бібліотеки C. Стек задачі й heap FreeRTOS потрібно виміряти окремо під час прогонів ЛР4. [Базова лінія ЛР3](docs/baseline-lab4.md).
+
 ## Консоль LittleFS
 
 Запусти `make monitor PORT=COM3` або відкрий COM-порт FT232RL у PuTTY на 115200 бод, 8N1. У терміналі плати виконай `help` для списку команд.

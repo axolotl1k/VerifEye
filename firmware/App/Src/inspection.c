@@ -49,6 +49,24 @@ static bool release_frame(inspection_t *s)
     return true;
 }
 
+static inspection_result_t poll_store(inspection_t *s)
+{
+    const inspection_result_t result = s->io->store_poll();
+    s->store_pending = result == INS_BUSY;
+    return result;
+}
+
+static inspection_result_t store_record(inspection_t *s, const inspection_record_t *record,
+                                        const inspection_frame_t *frame)
+{
+    if (!s->store_pending)
+    {
+        const inspection_result_t result = s->io->store(record, frame);
+        if (result != INS_OK || s->io->store_poll == NULL) { return result; }
+    }
+    return poll_store(s);
+}
+
 static void update_beam(inspection_t *s, uint16_t raw)
 {
     s->sensor_raw = raw;
@@ -126,21 +144,23 @@ static void process_fault(inspection_t *s, const inspection_input_t *in, uint32_
         if (r == INS_OK) { s->held = true; }
         if (r != INS_BUSY && r != INS_NOT_READY) { s->request_pending = false; }
     }
-    (void)release_frame(s);
+    if (s->store_pending && s->held) { (void)poll_store(s); }
+    if (!s->store_pending) { (void)release_frame(s); }
     bool lights_safe = light_off(s, now);
-    if (s->error_pending && !in->console_busy && in->storage_ready)
+    if (s->error_pending && !s->held && !s->request_pending &&
+        (s->store_pending || (!in->console_busy && in->storage_ready)))
     {
         inspection_record_t event = s->record;
         event.outcome = INS_ERROR;
         event.error = s->error;
         event.completed_ms = s->entered_ms;
-        inspection_result_t r = s->io->store(&event, NULL);
+        inspection_result_t r = store_record(s, &event, NULL);
         if (r != INS_BUSY) { s->error_pending = false; }
     }
     if (in->acknowledge && !in->stop && !in->beam_sample_paused &&
         in->sensor_ok && in->storage_ready && lights_safe &&
         (!s->config.sensor_calibrated || (s->beam_known && !s->blocked)) &&
-        !s->held && !s->request_pending && !s->error_pending)
+        !s->held && !s->request_pending && !s->store_pending && !s->error_pending)
     {
         if (s->gate_displaced && !s->io->gate(s->config.neutral_angle)) { return; }
         s->gate_displaced = false;
@@ -267,6 +287,18 @@ static void record_metrics(inspection_t *s)
     };
 }
 
+static bool finish_log(inspection_t *s, uint32_t now)
+{
+    if (!release_frame(s))
+    {
+        fault(s, INS_ERR_RELEASE, now);
+        return false;
+    }
+    ++s->completed;
+    record_metrics(s);
+    return true;
+}
+
 void inspection_process(inspection_t *s, const inspection_input_t *in, uint32_t now)
 {
     if (in->stop) { fault(s, INS_ERR_STOP, now); }
@@ -355,16 +387,14 @@ void inspection_process(inspection_t *s, const inspection_input_t *in, uint32_t 
         break;
     case INS_LOG:
     {
-        inspection_result_t r = s->io->store(&s->record, &s->frame);
+        const inspection_result_t r = store_record(s, &s->record, &s->frame);
         if (r == INS_OK)
         {
-            if (!release_frame(s)) { fault(s, INS_ERR_RELEASE, now); }
-            else
-            {
-                ++s->completed;
-                record_metrics(s);
-                enter(s, INS_WAIT_CLEAR, now);
-            }
+            if (finish_log(s, now)) { enter(s, INS_WAIT_CLEAR, now); }
+        }
+        else if (s->store_pending)
+        {
+            enter(s, INS_WAIT_CLEAR, now);
         }
         else if (r != INS_BUSY || (uint32_t)(now - s->entered_ms) >= s->config.storage_timeout_ms)
         {
@@ -373,28 +403,33 @@ void inspection_process(inspection_t *s, const inspection_input_t *in, uint32_t 
         break;
     }
     case INS_WAIT_CLEAR:
-        if (in->beam_sample_paused || !s->beam_known ||
-            (uint32_t)(now - s->gate_ms) < s->config.gate_hold_ms)
+        if (s->store_pending)
         {
-            break;
+            const inspection_result_t r = poll_store(s);
+            if (r == INS_OK && !finish_log(s, now)) { break; }
+            if (r != INS_OK && r != INS_BUSY) { fault(s, INS_ERR_STORAGE, now); break; }
         }
-        if (s->automatic && !s->motor_running)
+        if (s->gate_displaced)
         {
-            set_motor(s, true);
-            s->motor_resumed_ms = now;
-        }
-        if (!s->blocked && (!s->automatic ||
-            (uint32_t)(now - s->motor_resumed_ms) >= s->config.motor_release_ms))
-        {
-            if (!s->io->gate(s->config.neutral_angle)) { fault(s, INS_ERR_SERVO, now); }
-            else
+            if (in->beam_sample_paused || !s->beam_known ||
+                (uint32_t)(now - s->gate_ms) < s->config.gate_hold_ms) { break; }
+            if (s->automatic && !s->motor_running)
             {
-                s->gate_displaced = false;
-                s->gate_watch = false;
-                s->armed = true;
-                s->io->indicate(INS_LED_IDLE);
-                enter(s, INS_IDLE, now);
+                set_motor(s, true);
+                s->motor_resumed_ms = now;
             }
+            if (s->blocked || (s->automatic &&
+                (uint32_t)(now - s->motor_resumed_ms) < s->config.motor_release_ms)) { break; }
+            if (!s->io->gate(s->config.neutral_angle)) { fault(s, INS_ERR_SERVO, now); break; }
+            s->gate_displaced = false;
+            s->gate_watch = false;
+        }
+        if (s->store_pending) { set_motor(s, false); }
+        else
+        {
+            s->armed = true;
+            s->io->indicate(INS_LED_IDLE);
+            enter(s, INS_IDLE, now);
         }
         break;
     case INS_FAULT:
@@ -409,7 +444,7 @@ bool inspection_active(const inspection_t *s)
 
 bool inspection_quiescent(const inspection_t *s)
 {
-    return !inspection_active(s) && !s->held && !s->request_pending;
+    return !inspection_active(s) && !s->held && !s->request_pending && !s->store_pending;
 }
 
 const char *inspection_state_name(inspection_state_t state)

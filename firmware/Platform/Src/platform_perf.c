@@ -27,6 +27,15 @@ uint32_t platform_perf_clock_hz(void)
     return (DWT->CTRL & DWT_CTRL_CYCCNTENA_Msk) != 0U ? SystemCoreClock : 0U;
 }
 
+uint32_t platform_perf_lock(void)
+{
+    const uint32_t state = __get_PRIMASK();
+    __disable_irq();
+    return state;
+}
+
+void platform_perf_unlock(uint32_t state) { __set_PRIMASK(state); }
+
 platform_perf_memory_t platform_perf_memory(void)
 {
     extern uint32_t _sstack, _estack;
