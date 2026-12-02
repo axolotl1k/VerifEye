@@ -2,9 +2,12 @@
 #include "platform_perf.h"
 #include "main.h"
 
+#include <stddef.h>
+
 static volatile platform_button_event_t trigger_event;
 static volatile platform_button_event_t mode_event;
 static volatile bool initialized;
+static void (*volatile mode_wakeup)(void);
 
 static void capture(volatile platform_button_event_t *event,
                     GPIO_TypeDef *port, uint16_t pin)
@@ -30,6 +33,7 @@ void platform_buttons_init(platform_button_event_t *trigger,
     __disable_irq();
     trigger_event = (platform_button_event_t){0};
     mode_event = (platform_button_event_t){0};
+    mode_wakeup = NULL;
     capture(&trigger_event, BTN_TRIG_GPIO_Port, BTN_TRIG_Pin);
     capture(&mode_event, BTN_MODE_GPIO_Port, BTN_MODE_Pin);
     trigger_event.changed = false;
@@ -54,6 +58,8 @@ void HAL_GPIO_EXTI_Callback(uint16_t pin)
     else if (pin == BTN_MODE_Pin)
     {
         capture(&mode_event, BTN_MODE_GPIO_Port, BTN_MODE_Pin);
+        void (*wakeup)(void) = mode_wakeup;
+        if (wakeup != NULL) { wakeup(); }
     }
 }
 
@@ -68,5 +74,22 @@ void platform_buttons_take_events(platform_button_event_t *trigger,
     mode_event.changed = false;
     trigger_event.completed_press = false;
     mode_event.completed_press = false;
+    __set_PRIMASK(primask);
+}
+
+platform_button_event_t platform_buttons_peek_mode(void)
+{
+    const uint32_t primask = __get_PRIMASK();
+    __disable_irq();
+    const platform_button_event_t event = mode_event;
+    __set_PRIMASK(primask);
+    return event;
+}
+
+void platform_buttons_set_mode_wakeup(void (*wakeup)(void))
+{
+    const uint32_t primask = __get_PRIMASK();
+    __disable_irq();
+    mode_wakeup = wakeup;
     __set_PRIMASK(primask);
 }

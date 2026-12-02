@@ -3,6 +3,9 @@
 #include <string.h>
 
 #define ADC_MAX 4095U
+#define JAM_RETRY_WINDOW_MS 500U
+#define JAM_RETRY_PAUSE_MS 100U
+#define JAM_RETRY_MIN_RUN_MS 100U
 
 static void enter(inspection_t *s, inspection_state_t state, uint32_t now)
 {
@@ -36,6 +39,7 @@ static void fault(inspection_t *s, inspection_error_t error, uint32_t now)
     s->error = error;
     s->error_pending = true;
     s->gate_watch = false;
+    s->beam_candidate_pending = false;
     s->io->indicate(INS_LED_FAULT);
     (void)light_off(s, now);
     enter(s, INS_FAULT, now);
@@ -118,11 +122,14 @@ static void start(inspection_t *s, const inspection_input_t *in, uint32_t now)
 {
     set_motor(s, false);
     uint32_t sequence = s->record.sequence + 1U;
-    s->record = (inspection_record_t){.sequence = sequence, .trigger_ms = now,
+    const uint32_t trigger_ms = s->automatic ? s->beam_candidate_ms : now;
+    s->record = (inspection_record_t){.sequence = sequence, .trigger_ms = trigger_ms,
                                     .prediction.marker_class = UINT8_MAX};
     s->frame = (inspection_frame_t){0};
     s->armed = false;
+    s->beam_candidate_pending = false;
     s->camera_retried = false;
+    s->jam_retried = false;
     if (!s->services->camera_available) { fault(s, INS_ERR_CAMERA_UNAVAILABLE, now); }
     else if (!s->services->inference_available) { fault(s, INS_ERR_INFERENCE_UNAVAILABLE, now); }
     else if (!in->storage_ready) { fault(s, INS_ERR_STORAGE, now); }
@@ -144,6 +151,11 @@ static void process_fault(inspection_t *s, const inspection_input_t *in, uint32_
         if (r == INS_OK) { s->held = true; }
         if (r != INS_BUSY && r != INS_NOT_READY) { s->request_pending = false; }
     }
+    if (s->recovery_pending)
+    {
+        const inspection_result_t r = s->services->recover_camera();
+        s->recovery_pending = r == INS_BUSY || r == INS_NOT_READY;
+    }
     if (s->store_pending && s->held) { (void)poll_store(s); }
     if (!s->store_pending) { (void)release_frame(s); }
     bool lights_safe = light_off(s, now);
@@ -160,7 +172,7 @@ static void process_fault(inspection_t *s, const inspection_input_t *in, uint32_
     if (in->acknowledge && !in->stop && !in->beam_sample_paused &&
         in->sensor_ok && in->storage_ready && lights_safe &&
         (!s->config.sensor_calibrated || (s->beam_known && !s->blocked)) &&
-        !s->held && !s->request_pending && !s->store_pending && !s->error_pending)
+        !s->held && !s->request_pending && !s->recovery_pending && !s->store_pending && !s->error_pending)
     {
         if (s->gate_displaced && !s->io->gate(s->config.neutral_angle)) { return; }
         s->gate_displaced = false;
@@ -204,6 +216,8 @@ static void recover_camera(inspection_t *s, uint32_t now)
     if (!release_frame(s)) { fault(s, INS_ERR_RELEASE, now); return; }
     s->camera_retried = true;
     const inspection_result_t result = s->services->recover_camera();
+    s->recovery_pending = result == INS_BUSY || result == INS_NOT_READY;
+    if (s->recovery_pending) { return; }
     const uint32_t finished = s->io->now_ms == NULL ? now : s->io->now_ms();
     if (result != INS_OK) { fault(s, INS_ERR_CAMERA, finished); }
     else { enter(s, INS_LIGHT_PREPARE, finished); }
@@ -213,6 +227,7 @@ static void process_inference(inspection_t *s, uint32_t now)
 {
     inspection_prediction_t *p = &s->record.prediction;
     inspection_result_t r = s->services->infer(&s->frame, p);
+    if (r == INS_BUSY) { return; }
     if (r != INS_OK || p->model_used == s->services->simulation ||
         p->frame_sequence != s->frame.sequence || p->score_scale != s->config.score_scale ||
         (p->valid ? p->marker_class >= 16U : p->marker_class != UINT8_MAX))
@@ -233,6 +248,7 @@ static void process_inference(inspection_t *s, uint32_t now)
 bool inspection_motion_config_valid(const inspection_config_t *config)
 {
     return config->settle_ms <= 1000U && config->motor_settle_ms <= 1000U &&
+           config->beam_confirm_ms <= 1000U &&
            config->gate_hold_ms < config->jam_timeout_ms &&
            config->motor_release_ms < config->jam_timeout_ms - config->gate_hold_ms &&
            config->pass_angle >= 45U && config->pass_angle <= 135U &&
@@ -322,22 +338,29 @@ void inspection_process(inspection_t *s, const inspection_input_t *in, uint32_t 
     switch (s->state)
     {
     case INS_IDLE:
+    {
         if (in->toggle_mode) { s->automatic = !s->automatic; }
-        if (!in->console_busy && !in->beam_sample_paused &&
-            (s->automatic ? s->beam_known && s->blocked && s->armed : in->trigger))
+        const bool ready = !in->console_busy && !in->beam_sample_paused;
+        const bool candidate = s->automatic && ready && s->beam_known && s->blocked && s->armed;
+        if (candidate && !s->beam_candidate_pending) { s->beam_candidate_ms = now; }
+        s->beam_candidate_pending = candidate;
+        const bool confirmed = candidate && (uint32_t)(now - s->beam_candidate_ms) >= s->config.beam_confirm_ms;
+        if (ready && (s->automatic ? confirmed : in->trigger))
         {
             start(s, in, now);
         }
         else
         {
-            set_motor(s, s->automatic && s->beam_known && !s->blocked &&
-                         !in->beam_sample_paused && !in->console_busy && in->storage_ready &&
+            set_motor(s, s->automatic && s->beam_known && (!s->blocked || candidate) &&
+                         ready && in->storage_ready &&
                          s->config.allowed_markers != 0U &&
                          s->services->camera_available && s->services->inference_available);
         }
         break;
+    }
     case INS_LIGHT_PREPARE:
     {
+        if (!s->automatic && in->beam_sample_paused) { break; }
         const uint32_t settle_ms = s->automatic && s->config.motor_settle_ms > s->config.settle_ms
                                        ? s->config.motor_settle_ms : s->config.settle_ms;
         if ((uint32_t)(now - s->entered_ms) >= settle_ms)
@@ -403,6 +426,7 @@ void inspection_process(inspection_t *s, const inspection_input_t *in, uint32_t 
         break;
     }
     case INS_WAIT_CLEAR:
+    {
         if (s->store_pending)
         {
             const inspection_result_t r = poll_store(s);
@@ -411,10 +435,22 @@ void inspection_process(inspection_t *s, const inspection_input_t *in, uint32_t 
         }
         if (s->gate_displaced)
         {
-            if (in->beam_sample_paused || !s->beam_known ||
-                (uint32_t)(now - s->gate_ms) < s->config.gate_hold_ms) { break; }
+            const uint32_t elapsed = now - s->gate_ms;
+            if (in->beam_sample_paused || !s->beam_known || elapsed < s->config.gate_hold_ms) { break; }
+            const uint32_t remaining = elapsed < s->config.jam_timeout_ms ? s->config.jam_timeout_ms - elapsed : 0U;
+            if (s->automatic && s->motor_running && s->blocked && s->config.jam_retry_enabled && !s->jam_retried &&
+                (uint32_t)(now - s->motor_resumed_ms) >= s->config.motor_release_ms &&
+                remaining <= JAM_RETRY_WINDOW_MS && remaining >= JAM_RETRY_PAUSE_MS + JAM_RETRY_MIN_RUN_MS)
+            {
+                set_motor(s, false);
+                s->jam_retried = true;
+                s->jam_retry_started_ms = now;
+                break;
+            }
             if (s->automatic && !s->motor_running)
             {
+                if (s->jam_retried && ((uint32_t)(now - s->jam_retry_started_ms) < JAM_RETRY_PAUSE_MS ||
+                                      (s->blocked && remaining < JAM_RETRY_MIN_RUN_MS))) { break; }
                 set_motor(s, true);
                 s->motor_resumed_ms = now;
             }
@@ -432,6 +468,7 @@ void inspection_process(inspection_t *s, const inspection_input_t *in, uint32_t 
             enter(s, INS_IDLE, now);
         }
         break;
+    }
     case INS_FAULT:
         break;
     }
@@ -444,7 +481,7 @@ bool inspection_active(const inspection_t *s)
 
 bool inspection_quiescent(const inspection_t *s)
 {
-    return !inspection_active(s) && !s->held && !s->request_pending && !s->store_pending;
+    return !inspection_active(s) && !s->held && !s->request_pending && !s->recovery_pending && !s->store_pending;
 }
 
 const char *inspection_state_name(inspection_state_t state)

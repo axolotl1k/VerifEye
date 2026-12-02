@@ -1,6 +1,7 @@
 #include "app.h"
 #include "app_fakes.h"
 #include "inspection.h"
+#include "platform_motor.h"
 #include "storage_work.h"
 #include "unity.h"
 
@@ -63,6 +64,26 @@ static void accepted_box_keeps_gate_straight(void)
     TEST_ASSERT_EQUAL_UINT16(90U, app_angle);
 }
 
+static void manual_inspection_waits_for_a_fresh_task_sample(void)
+{
+    const unsigned adc_reads = app_adc_reads;
+    app_adc_sample_t sample = {.sampled_ms = 50U, .raw = 1300U, .ok = true};
+    app_button_edge(false, true, 20U);
+    app_process_with_adc(50U, &sample);
+    sample.sampled_ms = 149U;
+    app_process_with_adc(150U, &sample);
+    TEST_ASSERT_NULL(strstr(app_log, "ERR_SENSOR_UNCALIBRATED"));
+    TEST_ASSERT_EQUAL_UINT(0U, app_sort_writes);
+
+    for (uint32_t now = 151U; now <= 155U; ++now)
+    {
+        sample.sampled_ms = now;
+        app_process_with_adc(now, &sample);
+    }
+    TEST_ASSERT_EQUAL_UINT(1U, app_sort_writes);
+    TEST_ASSERT_EQUAL_UINT(adc_reads, app_adc_reads);
+}
+
 static void manual_jam_keeps_light_until_trigger_recovers_with_clear_beam(void)
 {
     app_adc_value = 4095U;
@@ -100,36 +121,39 @@ static void auto_checks_beam_only_after_normal_light_returns(void)
 
     app_adc_value = 4095U;
     app_process(183U);
+    app_process(222U);
+    TEST_ASSERT_TRUE(app_motor_enabled);
+    app_process(223U);
     TEST_ASSERT_FALSE(app_motor_enabled);
     TEST_ASSERT_EQUAL_UINT8(69U, app_percent);
 
     app_adc_value = 1400U;
-    app_process(282U);
+    app_process(322U);
     TEST_ASSERT_EQUAL_UINT16(90U, app_angle);
-    app_process(283U);
+    app_process(323U);
     TEST_ASSERT_EQUAL_UINT8(69U, app_percent);
-    app_process(284U);
+    app_process(324U);
     TEST_ASSERT_EQUAL_UINT8(100U, app_percent);
 
-    for (uint32_t now = 285U; now <= 287U; ++now) { app_process(now); }
+    for (uint32_t now = 325U; now <= 327U; ++now) { app_process(now); }
     TEST_ASSERT_EQUAL_UINT(1U, app_sort_writes);
     TEST_ASSERT_EQUAL_UINT16(45U, app_angle);
-    app_process(383U);
+    app_process(423U);
     TEST_ASSERT_EQUAL_UINT16(45U, app_angle);
 
     app_adc_value = 4095U;
-    app_process(384U);
+    app_process(424U);
     TEST_ASSERT_EQUAL_UINT16(45U, app_angle);
-    app_process(585U);
+    app_process(625U);
     TEST_ASSERT_FALSE(app_motor_enabled);
-    app_process(586U);
+    app_process(626U);
     TEST_ASSERT_TRUE(app_motor_enabled);
     TEST_ASSERT_EQUAL_UINT16(45U, app_angle);
     app_adc_value = 1600U;
-    app_process(588U);
-    app_process(885U);
+    app_process(628U);
+    app_process(925U);
     TEST_ASSERT_EQUAL_UINT16(45U, app_angle);
-    app_process(886U);
+    app_process(926U);
     TEST_ASSERT_EQUAL_UINT16(90U, app_angle);
     TEST_ASSERT_TRUE(app_motor_enabled);
     TEST_ASSERT_EQUAL_UINT8(100U, app_percent);
@@ -181,6 +205,48 @@ static void manual_stop_survives_release_and_restores_preview_light(void)
     TEST_ASSERT_NOT_NULL(strstr(app_log, "name=stop_response n=1 min_us=55000 avg_us=55000 max_us=55000"));
 }
 
+static void fast_stop_measures_motor_cut_before_the_fsm_and_requires_ack(void)
+{
+    app_adc_value = 1600U;
+    app_button_edge(true, true, 20U);
+    app_process(50U);
+    app_button_edge(true, false, 51U);
+    app_process(81U);
+    app_process(181U);
+    TEST_ASSERT_TRUE(app_motor_enabled);
+
+    strcpy(app_uart_line, "measure start S3");
+    app_perf_cycles = 182000U;
+    app_process(182U);
+    app_perf_cycles = 183000U;
+    app_process(183U);
+    app_button_edge(true, true, 200U);
+    app_perf_ms = 1000U;
+    app_perf_cycles = 1000000U;
+    platform_motor_latch_stop(200U, 200000U);
+    TEST_ASSERT_FALSE(app_motor_enabled);
+
+    app_perf_ms = 1250U;
+    app_perf_cycles = 1250000U;
+    app_process(1250U);
+    TEST_ASSERT_NOT_NULL(strstr(app_log, "state=FAULT mode=AUTO error=ERR_STOP"));
+    press_trigger(1260U);
+    TEST_ASSERT_FALSE(app_motor_enabled);
+
+    app_button_edge(true, false, 1300U);
+    app_button_edge(false, false, 1300U);
+    app_process(1330U);
+    TEST_ASSERT_FALSE(app_motor_enabled);
+    press_trigger(1340U);
+    TEST_ASSERT_NOT_NULL(strstr(app_log, "state=IDLE mode=AUTO error=NONE"));
+    app_process(1371U);
+    TEST_ASSERT_TRUE(app_motor_enabled);
+
+    strcpy(app_uart_line, "measure stop");
+    app_process(1372U);
+    TEST_ASSERT_NOT_NULL(strstr(app_log, "name=stop_response n=1 min_us=800000 avg_us=800000 max_us=800000"));
+}
+
 static void tuning_applies_to_next_inspection_and_rejects_unsafe_changes(void)
 {
     app_adc_value = 1300U;
@@ -207,6 +273,12 @@ static void tuning_applies_to_next_inspection_and_rejects_unsafe_changes(void)
     TEST_ASSERT_NOT_NULL(strstr(app_uart_output,
         "gate_hold_ms=500 motor_settle_ms=150 motor_release_ms=450 light_settle_ms=120"));
     TEST_ASSERT_NOT_NULL(strstr(app_uart_output, "pass_deg=92 reject_deg=55 idle_deg=88"));
+    TEST_ASSERT_NOT_NULL(strstr(app_uart_output, "beam_confirm_ms=40 jam_retry=1"));
+    strcpy(app_uart_line, "tune beam_confirm 0");
+    app_process(9U);
+    strcpy(app_uart_line, "tune jam_retry 0");
+    app_process(10U);
+    TEST_ASSERT_NOT_NULL(strstr(app_uart_output, "beam_confirm_ms=0 jam_retry=0"));
     TEST_ASSERT_EQUAL_UINT16(90U, app_angle);
 
     press_trigger(20U);
@@ -235,8 +307,9 @@ static void run_auto_until_failed_defect_write(storage_result_t error)
     TEST_ASSERT_TRUE(app_motor_enabled);
     app_adc_value = 4095U;
     app_process(183U);
+    app_process(223U);
     app_check_result = error;
-    for (uint32_t now = 283U; now <= 287U; ++now) { app_process(now); }
+    for (uint32_t now = 323U; now <= 327U; ++now) { app_process(now); }
     TEST_ASSERT_FALSE(app_motor_enabled);
     TEST_ASSERT_EQUAL_UINT(0U, app_sort_writes);
     TEST_ASSERT_NOT_NULL(strstr(app_log, "state=FAULT mode=AUTO error=ERR_STORAGE"));
@@ -321,10 +394,12 @@ int main(void)
     UNITY_BEGIN();
     RUN_TEST(manual_trigger_sorts_once_and_restores_preview_light);
     RUN_TEST(accepted_box_keeps_gate_straight);
+    RUN_TEST(manual_inspection_waits_for_a_fresh_task_sample);
     RUN_TEST(manual_jam_keeps_light_until_trigger_recovers_with_clear_beam);
     RUN_TEST(tuned_jam_timeout_applies_to_next_inspection);
     RUN_TEST(auto_checks_beam_only_after_normal_light_returns);
     RUN_TEST(manual_stop_survives_release_and_restores_preview_light);
+    RUN_TEST(fast_stop_measures_motor_cut_before_the_fsm_and_requires_ack);
     RUN_TEST(tuning_applies_to_next_inspection_and_rejects_unsafe_changes);
     RUN_TEST(storage_remount_keeps_fault_latched_until_trigger);
     RUN_TEST(storage_remount_is_bounded_and_skips_full_flash);

@@ -43,6 +43,8 @@ uint16_t app_angle, app_adc_value;
 uint8_t app_percent;
 bool app_trigger, app_mode, app_photo_ok, app_echo_ok;
 bool app_motor_enabled;
+static bool motor_stop_latched, motor_stop_pending;
+static platform_motor_stop_t motor_stop_event;
 uint32_t app_perf_ms, app_perf_cycles;
 char app_uart_line[128], app_uart_output[1024];
 unsigned app_uart_write_calls, app_uart_fail_at;
@@ -88,6 +90,7 @@ void app_fakes_reset(void)
     app_trigger = false;
     app_mode = false;
     app_motor_enabled = false;
+    motor_stop_latched = motor_stop_pending = false;
     app_perf_ms = app_perf_cycles = 0U;
     app_photo_ok = true;
     app_echo_ok = true;
@@ -391,7 +394,28 @@ void platform_leds_set(bool pass,bool busy,bool alarm)
 
 void platform_motor_set_enabled(bool enabled)
 {
-    app_motor_enabled = enabled;
+    app_motor_enabled = enabled && !motor_stop_latched;
+}
+
+void platform_motor_latch_stop(uint32_t edge_ms, uint32_t edge_cycles)
+{
+    if (motor_stop_latched) { return; }
+    motor_stop_latched = motor_stop_pending = true;
+    app_motor_enabled = false;
+    motor_stop_event = (platform_motor_stop_t){edge_ms, edge_cycles, app_perf_ms, app_perf_cycles};
+}
+
+bool platform_motor_take_stop(platform_motor_stop_t *event)
+{
+    if (!motor_stop_pending) { return false; }
+    *event = motor_stop_event;
+    motor_stop_pending = false;
+    return true;
+}
+
+void platform_motor_acknowledge_stop(void)
+{
+    if (!motor_stop_pending) { motor_stop_latched = false; }
 }
 
 bool w25q64_init(w25q64_t* d, const w25q64_ops_t* io)

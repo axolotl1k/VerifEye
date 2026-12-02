@@ -4,8 +4,7 @@
 OWN_C_SOURCES := $(wildcard Platform/Src/*.c) \
                  $(wildcard Devices/Src/*.c) \
                  $(wildcard App/Src/*.c) \
-                 $(wildcard RTOS/Src/*.c) \
-                 Core/Src/freertos_startup.c
+                 $(wildcard RTOS/Src/*.c)
 
 ifeq ($(INSPECTION_SIMULATION),1)
 override BUILD_DIR := build/inspection-sim

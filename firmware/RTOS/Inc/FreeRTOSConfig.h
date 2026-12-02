@@ -12,13 +12,14 @@
 #define configMINIMAL_STACK_SIZE               256U
 #define configMAX_TASK_NAME_LEN                16U
 #define configSUPPORT_DYNAMIC_ALLOCATION       1
-#define configTOTAL_HEAP_SIZE                  (24U * 1024U)
+#define configTOTAL_HEAP_SIZE                  (28U * 1024U)
 #define configCHECK_FOR_STACK_OVERFLOW         2
 #define configUSE_MALLOC_FAILED_HOOK           1
 
 #define configUSE_IDLE_HOOK                    0
 #define configUSE_TICK_HOOK                    0
 #define INCLUDE_vTaskDelay                     1
+#define INCLUDE_xTaskDelayUntil                1
 #define INCLUDE_uxTaskGetStackHighWaterMark    1
 
 #define configPRIO_BITS                        __NVIC_PRIO_BITS
