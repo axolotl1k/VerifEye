@@ -3,16 +3,51 @@
 #include "console.h"
 #include "measurements.h"
 #include "app_fakes.h"
+#include "storage_work.h"
 #include <string.h>
 void setUp(void) { app_fakes_reset(); }
 
 void tearDown(void)
 {
+    console_attach_task(NULL, NULL);
+    storage_work_init(NULL, NULL);
 }
 
 static void expect_log(const char* text)
 {
     TEST_ASSERT_NOT_NULL_MESSAGE(strstr(app_log, text), text);
+}
+
+static unsigned app_calls;
+static void wait_for_app(void) { console_process_app(); }
+static void app_replied(void) { ++app_calls; }
+static void defer_storage(void) {}
+
+static void test_console_routes_control_to_the_app_and_handles_echo_locally(void)
+{
+    TEST_ASSERT_TRUE(app_init());
+    console_attach_task(wait_for_app, app_replied);
+    storage_work_init(defer_storage, NULL);
+    TEST_ASSERT_TRUE(storage_work_submit_remount());
+    app_calls = 0U;
+    app_uart_output[0] = '\0';
+    strcpy(app_uart_line, "echo queued");
+    TEST_ASSERT_TRUE(console_process());
+    TEST_ASSERT_EQUAL_UINT(0U, app_calls);
+    TEST_ASSERT_EQUAL_STRING("queued\r\nverifeye:/$ ", app_uart_output);
+
+    app_uart_output[0] = '\0';
+    strcpy(app_uart_line, "gate 45");
+    TEST_ASSERT_TRUE(console_process());
+    TEST_ASSERT_EQUAL_UINT(1U, app_calls);
+    TEST_ASSERT_EQUAL_UINT16(45U, app_angle);
+
+    strcpy(app_uart_line, "status");
+    TEST_ASSERT_TRUE(console_process());
+    TEST_ASSERT_EQUAL_UINT(2U, app_calls);
+    TEST_ASSERT_NOT_NULL(strstr(app_uart_output, "inspection=IDLE mode=MANUAL"));
+    TEST_ASSERT_TRUE(storage_work_busy());
+    TEST_ASSERT_EQUAL_UINT(0U, app_storage_remount_calls);
 }
 
 static void test_measurement_window_reports_wraparound_and_reaction(void)
@@ -800,6 +835,7 @@ int main(void)
 {
     UNITY_BEGIN();
     RUN_TEST(test_measurement_window_reports_wraparound_and_reaction);
+    RUN_TEST(test_console_routes_control_to_the_app_and_handles_echo_locally);
     RUN_TEST(test_app_initializes_and_reports_verified_checks);
     RUN_TEST(test_app_rejects_failed_initialization);
     RUN_TEST(test_app_reports_device_errors_without_stopping_other_checks);

@@ -13,9 +13,17 @@ static size_t incoming_length;
 static bool discard_line;
 static bool previous_was_cr;
 
-static char completed[PLATFORM_UART_LINE_CAPACITY];
-static volatile uint32_t completed_at_cycles;
-static volatile bool line_ready;
+static struct {
+    char text[PLATFORM_UART_LINE_CAPACITY];
+    size_t size;
+    uint32_t received_at_cycles;
+} completed[PLATFORM_UART_RX_LINES];
+static unsigned read_index, write_index;
+static volatile unsigned queued_lines;
+static void (*volatile rx_wakeup)(void);
+static bool (*tx_wait)(void);
+static void (*volatile tx_wakeup)(void);
+static volatile bool tx_complete;
 
 static volatile bool restart_required;
 static volatile platform_uart_stats_t stats;
@@ -48,12 +56,38 @@ bool platform_uart_start(void)
     incoming_length = 0U;
     discard_line = false;
     previous_was_cr = false;
-    line_ready = false;
+    queued_lines = read_index = write_index = 0U;
+    rx_wakeup = NULL;
     platform_uart_reset_stats();
     arm_receive();
 
     return !restart_required;
 }
+
+void platform_uart_set_rx_wakeup(void (*wakeup)(void))
+{
+    const uint32_t saved_primask = __get_PRIMASK();
+    __disable_irq();
+    rx_wakeup = wakeup;
+    __set_PRIMASK(saved_primask);
+}
+
+void platform_uart_set_tx_wait(bool (*wait)(void), void (*wakeup)(void))
+{
+    tx_wait = wait;
+    tx_wakeup = wakeup;
+}
+
+void HAL_UART_TxCpltCallback(UART_HandleTypeDef *huart)
+{
+    if (huart == &huart2 && tx_wakeup != NULL)
+    {
+        tx_complete = true;
+        tx_wakeup();
+    }
+}
+
+bool platform_uart_rx_restarting(void) { return restart_required; }
 
 void HAL_UART_RxCpltCallback(UART_HandleTypeDef *huart)
 {
@@ -62,37 +96,33 @@ void HAL_UART_RxCpltCallback(UART_HandleTypeDef *huart)
         return;
     }
 
-    /*
-     * Одномісна скринька:
-     * поки готовий рядок не забрали, новий рядок відкидається.
-     */
     const bool paired_lf = rx_byte == '\n' && previous_was_cr;
     previous_was_cr = rx_byte == '\r';
     if (paired_lf)
     {
         arm_receive();
+        if (restart_required && rx_wakeup != NULL) { rx_wakeup(); }
         return;
     }
 
     const bool terminator = rx_byte == '\r' || rx_byte == '\n';
-    if (line_ready && !terminator && !discard_line)
-    {
-        ++stats.dropped_lines;
-        incoming_length = 0U;
-        discard_line = true;
-    }
-
+    bool notify = false;
     if (terminator)
     {
-        if (!discard_line && !line_ready)
+        if (!discard_line && queued_lines < PLATFORM_UART_RX_LINES)
         {
             incoming[incoming_length] = '\0';
-
-            memcpy(completed, incoming, incoming_length + 1U);
-            completed_at_cycles = platform_perf_cycles();
-
-            __DMB();
-            line_ready = true;
+            completed[write_index].received_at_cycles = platform_perf_cycles();
+            completed[write_index].size = incoming_length + 1U;
+            memcpy(completed[write_index].text, incoming, incoming_length + 1U);
+            write_index = (write_index + 1U) % PLATFORM_UART_RX_LINES;
+            ++queued_lines;
+            notify = true;
+        }
+        else if (!discard_line)
+        {
+            ++stats.dropped_lines;
+            ++stats.queue_full_lines;
         }
 
         incoming_length = 0U;
@@ -123,6 +153,7 @@ void HAL_UART_RxCpltCallback(UART_HandleTypeDef *huart)
     }
 
     arm_receive();
+    if ((notify || restart_required) && rx_wakeup != NULL) { rx_wakeup(); }
 }
 
 void HAL_UART_ErrorCallback(UART_HandleTypeDef *huart)
@@ -137,11 +168,12 @@ void HAL_UART_ErrorCallback(UART_HandleTypeDef *huart)
     incoming_length = 0U;
     discard_line = true;
     restart_required = true;
+    if (rx_wakeup != NULL) { rx_wakeup(); }
 }
 
 bool platform_uart_read_line(char *buffer, size_t capacity, uint32_t *received_at_cycles)
 {
-    if (buffer == NULL || capacity == 0U)
+    if (buffer == NULL || capacity == 0U || received_at_cycles == NULL)
     {
         return false;
     }
@@ -151,15 +183,15 @@ bool platform_uart_read_line(char *buffer, size_t capacity, uint32_t *received_a
 
     bool copied = false;
 
-    if (line_ready)
+    if (queued_lines != 0U)
     {
-        const size_t length = strlen(completed);
-
-        if (capacity > length)
+        const size_t size = completed[read_index].size;
+        if (capacity >= size)
         {
-            memcpy(buffer, completed, length + 1U);
-            *received_at_cycles = completed_at_cycles;
-            line_ready = false;
+            memcpy(buffer, completed[read_index].text, size);
+            *received_at_cycles = completed[read_index].received_at_cycles;
+            read_index = (read_index + 1U) % PLATFORM_UART_RX_LINES;
+            --queued_lines;
             copied = true;
         }
     }
@@ -184,6 +216,23 @@ bool platform_uart_write(const char *text)
     return text != NULL && platform_uart_write_bytes(text, strlen(text));
 }
 
+static bool write_chunk(UART_HandleTypeDef *port, const uint8_t *bytes, uint16_t count)
+{
+    if (port != &huart2 || tx_wait == NULL) { return HAL_UART_Transmit(port, bytes, count, 100U) == HAL_OK; }
+
+    tx_complete = false;
+    if (HAL_UART_Transmit_IT(port, bytes, count) != HAL_OK) { return false; }
+    while (!tx_complete)
+    {
+        if (!tx_wait() && !tx_complete)
+        {
+            (void)HAL_UART_AbortTransmit(port);
+            return false;
+        }
+    }
+    return true;
+}
+
 static bool write_bytes(UART_HandleTypeDef *port, const void *data, size_t remaining)
 {
     if (data == NULL)
@@ -199,10 +248,7 @@ static bool write_bytes(UART_HandleTypeDef *port, const void *data, size_t remai
             remaining > 128U ? 128U : remaining
         );
 
-        if (HAL_UART_Transmit(port,
-                              bytes,
-                              chunk,
-                              100U) != HAL_OK)
+        if (!write_chunk(port, bytes, chunk))
         {
             return false;
         }

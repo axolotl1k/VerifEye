@@ -1,4 +1,6 @@
 #include "freertos_startup.h"
+#include "freertos_console.h"
+#include "freertos_storage.h"
 
 #include "FreeRTOS.h"
 #include "task.h"
@@ -115,7 +117,8 @@ void freertos_start(void)
                     tskIDLE_PRIORITY + 1U, &camera_handle) != pdPASS) { return; }
     camera_work_init(wake_camera);
 #endif
-    if (xTaskCreate(stop_task, "STOP", STOP_STACK_WORDS, NULL,
+    if (freertos_storage_start() && freertos_console_start() &&
+        xTaskCreate(stop_task, "STOP", STOP_STACK_WORDS, NULL,
                     tskIDLE_PRIORITY + 4U, &stop_handle) == pdPASS &&
         xTaskCreate(adc_task, "ADC", ADC_STACK_WORDS, NULL,
                     tskIDLE_PRIORITY + 3U, NULL) == pdPASS &&

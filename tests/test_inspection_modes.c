@@ -2,6 +2,7 @@
 #include "app_fakes.h"
 #include "inspection.h"
 #include "platform_motor.h"
+#include "storage_work.h"
 #include "unity.h"
 
 #include <string.h>
@@ -9,6 +10,7 @@
 void setUp(void)
 {
     app_fakes_reset();
+    storage_work_init(NULL, NULL);
     TEST_ASSERT_TRUE(app_init());
     inspection_simulate_pass(false);
 }
@@ -348,6 +350,45 @@ static void storage_remount_is_bounded_and_skips_full_flash(void)
     TEST_ASSERT_EQUAL_UINT(0U, app_storage_remount_calls);
 }
 
+static unsigned storage_wakeups;
+static void wake_storage(void) { ++storage_wakeups; }
+static void run_console_job(void)
+{
+    storage_work_result_t completion;
+    TEST_ASSERT_TRUE(storage_work_process());
+    TEST_ASSERT_FALSE(storage_work_take_result(&completion));
+}
+static void mark_console_job(void *argument) { *(bool *)argument = true; }
+
+static void storage_worker_serializes_records_remount_and_console_access(void)
+{
+    storage_work_init(wake_storage, run_console_job);
+    storage_wakeups = 0U;
+    const storage_sort_record_t row = {.sequence = 11U, .outcome = STORAGE_SORT_REJECT};
+    const storage_rgb565_frame_t frame = {.sequence = 17U};
+    storage_work_result_t completion;
+    bool console_ran = false;
+
+    TEST_ASSERT_TRUE(storage_work_submit_record(&row, &frame));
+    TEST_ASSERT_FALSE(storage_work_submit_remount());
+    TEST_ASSERT_FALSE(storage_work_call(mark_console_job, &console_ran));
+    TEST_ASSERT_FALSE(storage_work_take_result(&completion));
+    TEST_ASSERT_EQUAL_UINT(0U, app_sort_writes);
+    TEST_ASSERT_FALSE(storage_work_process());
+    TEST_ASSERT_EQUAL_UINT(1U, app_sort_writes);
+    TEST_ASSERT_TRUE(storage_work_take_result(&completion));
+    TEST_ASSERT_EQUAL(STORAGE_OK, completion.status);
+
+    TEST_ASSERT_TRUE(storage_work_submit_remount());
+    TEST_ASSERT_EQUAL_UINT(0U, app_storage_remount_calls);
+    TEST_ASSERT_FALSE(storage_work_process());
+    TEST_ASSERT_EQUAL_UINT(1U, app_storage_remount_calls);
+    TEST_ASSERT_TRUE(storage_work_take_result(&completion));
+    TEST_ASSERT_TRUE(storage_work_call(mark_console_job, &console_ran));
+    TEST_ASSERT_TRUE(console_ran);
+    TEST_ASSERT_EQUAL_UINT(3U, storage_wakeups);
+}
+
 int main(void)
 {
     UNITY_BEGIN();
@@ -362,5 +403,6 @@ int main(void)
     RUN_TEST(tuning_applies_to_next_inspection_and_rejects_unsafe_changes);
     RUN_TEST(storage_remount_keeps_fault_latched_until_trigger);
     RUN_TEST(storage_remount_is_bounded_and_skips_full_flash);
+    RUN_TEST(storage_worker_serializes_records_remount_and_console_access);
     return UNITY_END();
 }

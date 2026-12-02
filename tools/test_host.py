@@ -33,9 +33,11 @@ def main():
         "app": ["firmware/Devices/Src/button.c", "firmware/App/Src/app.c",
                 "firmware/App/Src/console.c", "firmware/App/Src/inspection.c",
                 "firmware/App/Src/measurements.c",
+                "firmware/App/Src/storage_work.c",
                 "firmware/App/Src/inspection_services.c",
                 "tests/test_app.c", "tests/support/app_fakes.c"],
         "inspection": ["firmware/App/Src/inspection.c", "tests/test_inspection.c"],
+        "platform_uart": ["firmware/Platform/Src/platform_uart.c", "tests/test_platform_uart.c"],
         "button_exti": ["firmware/Devices/Src/button.c",
                         "firmware/Platform/Src/platform_buttons.c",
                         "firmware/Platform/Src/platform_motor.c", "tests/test_button_exti.c"],
@@ -78,6 +80,8 @@ def main():
                 extra += ["-Itests/support/camera_hal"]
             if group == "camera_service":
                 extra += ["-DINFERENCE_LIVE=1"]
+            if group == "platform_uart":
+                extra += ["-Itests/support/uart_hal"]
             if group == "button_exti":
                 extra += ["-Itests/support/buttons_hal"]
             subprocess.run([args.cc, *includes, *flags, *extra, "-c", source, "-o", str(obj)],

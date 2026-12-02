@@ -65,6 +65,8 @@ typedef struct {
     bool (*gate)(uint16_t angle);
     void (*motor)(bool enabled);
     inspection_result_t (*store)(const inspection_record_t *, const inspection_frame_t *);
+    /* When present, store queues a record and store_poll reports its completion. */
+    inspection_result_t (*store_poll)(void);
     void (*indicate)(inspection_led_t);
     uint32_t (*now_ms)(void);
 } inspection_io_t;
@@ -103,7 +105,7 @@ typedef struct {
     uint16_t ambient, sensor_raw;
     bool automatic, beam_known, blocked, armed, request_pending, held;
     bool light_on, gate_watch, gate_displaced, error_pending, motor_running, camera_retried;
-    bool beam_candidate_pending, jam_retried, recovery_pending;
+    bool beam_candidate_pending, jam_retried, recovery_pending, store_pending;
 } inspection_t;
 
 bool inspection_motion_config_valid(const inspection_config_t *);

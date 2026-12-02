@@ -7,6 +7,7 @@ static inspection_services_t services;
 static inspection_input_t input;
 static inspection_result_t request_result, get_result, release_result, infer_result, store_result;
 static inspection_result_t recovery_result;
+static inspection_result_t store_completion;
 static inspection_prediction_t prediction;
 static inspection_frame_t next_frame;
 static unsigned state_changes;
@@ -113,6 +114,8 @@ static void state_changed(inspection_state_t state, uint32_t now, bool synthetic
 static const inspection_io_t io = {
     .light = light, .gate = gate, .motor = motor, .store = store, .indicate = indicate,
 };
+
+static inspection_result_t poll_store(void) { return store_completion; }
 
 void setUp(void)
 {
@@ -873,6 +876,96 @@ static void stop_drains_async_recovery_before_acknowledgment(void)
     TEST_ASSERT_EQUAL_UINT(1U, requests);
 }
 
+static void motor_releases_one_box_while_storage_retains_the_frame(void)
+{
+    inspection_io_t async_io = io;
+    async_io.store_poll = poll_store;
+    config.gate_hold_ms = 50U;
+    config.motor_release_ms = 30U;
+    TEST_ASSERT_TRUE(inspection_init(&fsm, &config, &services, &async_io));
+    store_completion = INS_BUSY;
+    input.toggle_mode = true;
+    tick(0U);
+    input.sensor_raw = 800U;
+    tick(1U);
+    for (uint32_t now = 11U; now <= 15U; ++now) { tick(now); }
+    TEST_ASSERT_EQUAL(INS_WAIT_CLEAR, fsm.state);
+    TEST_ASSERT_TRUE(borrowed);
+    TEST_ASSERT_FALSE(motor_enabled);
+
+    tick(64U);
+    TEST_ASSERT_TRUE(motor_enabled);
+    input.sensor_raw = 1600U;
+    tick(94U);
+    TEST_ASSERT_FALSE(motor_enabled);
+    TEST_ASSERT_EQUAL_UINT16(90U, angle);
+    TEST_ASSERT_TRUE(borrowed);
+    TEST_ASSERT_EQUAL_UINT(0U, fsm.completed);
+    TEST_ASSERT_EQUAL_UINT(1U, stores);
+
+    input.sensor_raw = 800U;
+    tick(3000U);
+    TEST_ASSERT_EQUAL_UINT(1U, requests);
+    store_completion = INS_OK;
+    tick(3001U);
+    TEST_ASSERT_EQUAL(INS_IDLE, fsm.state);
+    TEST_ASSERT_FALSE(borrowed);
+    TEST_ASSERT_EQUAL_UINT(1U, fsm.completed);
+    tick(3002U);
+    TEST_ASSERT_EQUAL(INS_LIGHT_PREPARE, fsm.state);
+}
+
+static void stop_keeps_the_frame_until_the_pending_write_finishes(void)
+{
+    inspection_io_t async_io = io;
+    async_io.store_poll = poll_store;
+    TEST_ASSERT_TRUE(inspection_init(&fsm, &config, &services, &async_io));
+    store_completion = INS_BUSY;
+    to_log();
+    tick(14U);
+    input.stop = true;
+    tick(15U);
+    TEST_ASSERT_EQUAL(INS_ERR_STOP, fsm.error);
+    TEST_ASSERT_TRUE(borrowed);
+    TEST_ASSERT_FALSE(inspection_quiescent(&fsm));
+    input.stop = false;
+    input.acknowledge = true;
+    tick(16U);
+    TEST_ASSERT_EQUAL(INS_FAULT, fsm.state);
+    TEST_ASSERT_EQUAL_UINT(1U, stores);
+
+    store_completion = INS_OK;
+    input.acknowledge = true;
+    tick(17U);
+    TEST_ASSERT_EQUAL(INS_IDLE, fsm.state);
+    TEST_ASSERT_FALSE(borrowed);
+    TEST_ASSERT_EQUAL_UINT(2U, stores);
+    TEST_ASSERT_EQUAL(INS_ERR_STOP, latest.error);
+}
+
+static void jam_retry_while_a_frame_is_in_the_storage_task(void)
+{
+    inspection_io_t async_io = io;
+    async_io.store_poll = poll_store;
+    TEST_ASSERT_TRUE(inspection_init(&fsm, &config, &services, &async_io));
+    store_completion = INS_BUSY;
+    begin_jam_retry();
+    TEST_ASSERT_TRUE(borrowed);
+    tick(2114U);
+    TEST_ASSERT_TRUE(motor_enabled);
+    input.sensor_raw = 2000U;
+    tick(2414U);
+    TEST_ASSERT_EQUAL(INS_WAIT_CLEAR, fsm.state);
+    TEST_ASSERT_FALSE(motor_enabled);
+    TEST_ASSERT_TRUE(borrowed);
+
+    store_completion = INS_OK;
+    tick(2415U);
+    TEST_ASSERT_EQUAL(INS_IDLE, fsm.state);
+    TEST_ASSERT_FALSE(borrowed);
+    TEST_ASSERT_EQUAL_UINT(1U, fsm.completed);
+}
+
 int main(void)
 {
     UNITY_BEGIN();
@@ -901,5 +994,8 @@ int main(void)
     RUN_TEST(failed_camera_recovery_does_not_try_to_capture_again);
     RUN_TEST(stop_keeps_frame_while_inference_is_busy);
     RUN_TEST(stop_drains_async_recovery_before_acknowledgment);
+    RUN_TEST(motor_releases_one_box_while_storage_retains_the_frame);
+    RUN_TEST(stop_keeps_the_frame_until_the_pending_write_finishes);
+    RUN_TEST(jam_retry_while_a_frame_is_in_the_storage_task);
     return UNITY_END();
 }
