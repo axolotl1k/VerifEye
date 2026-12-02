@@ -103,7 +103,7 @@ typedef struct {
     uint16_t ambient, sensor_raw;
     bool automatic, beam_known, blocked, armed, request_pending, held;
     bool light_on, gate_watch, gate_displaced, error_pending, motor_running, camera_retried;
-    bool beam_candidate_pending, jam_retried;
+    bool beam_candidate_pending, jam_retried, recovery_pending;
 } inspection_t;
 
 bool inspection_motion_config_valid(const inspection_config_t *);

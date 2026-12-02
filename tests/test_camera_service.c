@@ -1,5 +1,6 @@
 #include "unity.h"
 #include "camera_service.h"
+#include "camera_work.h"
 #include "camera_platform_fake.h"
 
 static bool first_test = true;
@@ -25,7 +26,7 @@ void setUp(void)
 }
 void tearDown(void) { first_test = false; }
 
-static void complete(void)
+static void report_completion(void)
 {
     camera_platform_fake.now_ms += 42U;
     camera_platform_fake.report.events = PLATFORM_CAMERA_FRAME_END | PLATFORM_CAMERA_DMA_DONE;
@@ -34,6 +35,11 @@ static void complete(void)
     camera_platform_fake.report.dma_active = false;
     camera_platform_fake.report.frame_end_ms = platform_camera_now_ms();
     camera_platform_fake.report.dma_end_ms = platform_camera_now_ms() - 1U;
+}
+
+static void complete(void)
+{
+    report_completion();
     camera_service_process();
 }
 
@@ -350,6 +356,62 @@ static void test_debug_mailbox_deliberate_capture_release_and_modes(void)
     TEST_ASSERT_EQUAL(CAMERA_IDLE, g_camera_debug.state);
 }
 
+static unsigned wakeups;
+static void wake_worker(void) { ++wakeups; }
+
+ve_result_t platform_inference_run(const ve_frame_t *frame, inference_result_t *result)
+{
+    TEST_ASSERT_EQUAL_PTR(camera_platform_fake.payload, frame->data);
+    *result = (inference_result_t){.frame_sequence = frame->sequence, .class_id = 3U};
+    return VE_OK;
+}
+
+static void test_worker_defers_capture_and_keeps_frame_until_matching_release(void)
+{
+    camera_work_init(wake_worker);
+    wakeups = 0U;
+    ve_frame_t frame;
+    TEST_ASSERT_EQUAL(VE_OK, camera_work_capture());
+    TEST_ASSERT_EQUAL_UINT(1U, wakeups);
+    TEST_ASSERT_EQUAL(CAMERA_IDLE, g_camera_debug.state);
+    TEST_ASSERT_EQUAL(VE_NOT_READY, camera_work_get_frame(&frame));
+    TEST_ASSERT_TRUE(camera_work_step());
+    report_completion();
+    TEST_ASSERT_FALSE(camera_work_step());
+    TEST_ASSERT_EQUAL(VE_OK, camera_work_get_frame(&frame));
+    TEST_ASSERT_EQUAL_PTR(camera_platform_fake.payload, frame.data);
+
+    inference_result_t prediction;
+    TEST_ASSERT_EQUAL(VE_BUSY, camera_work_infer(frame.sequence, &prediction));
+    TEST_ASSERT_EQUAL(VE_BUSY, camera_work_infer(frame.sequence, &prediction));
+    TEST_ASSERT_EQUAL_UINT(2U, wakeups);
+    TEST_ASSERT_EQUAL(VE_BUSY, camera_work_release(frame.sequence));
+    TEST_ASSERT_FALSE(camera_work_step());
+    TEST_ASSERT_EQUAL(VE_INVALID, camera_work_infer(frame.sequence + 1U, &prediction));
+    TEST_ASSERT_EQUAL(VE_OK, camera_work_infer(frame.sequence, &prediction));
+    TEST_ASSERT_EQUAL_UINT32(frame.sequence, prediction.frame_sequence);
+    TEST_ASSERT_EQUAL(VE_BUSY, camera_work_capture());
+    TEST_ASSERT_EQUAL(VE_OK, camera_work_release(frame.sequence));
+    TEST_ASSERT_EQUAL(VE_OK, camera_work_capture());
+}
+
+static void test_worker_can_discard_inference_result_and_accept_another_capture(void)
+{
+    camera_work_init(wake_worker);
+    ve_frame_t frame;
+    inference_result_t prediction;
+    TEST_ASSERT_EQUAL(VE_OK, camera_work_capture());
+    TEST_ASSERT_TRUE(camera_work_step());
+    report_completion();
+    TEST_ASSERT_FALSE(camera_work_step());
+    TEST_ASSERT_EQUAL(VE_OK, camera_work_get_frame(&frame));
+    TEST_ASSERT_EQUAL(VE_BUSY, camera_work_infer(frame.sequence, &prediction));
+    TEST_ASSERT_EQUAL(VE_BUSY, camera_work_release(frame.sequence));
+    TEST_ASSERT_FALSE(camera_work_step());
+    TEST_ASSERT_EQUAL(VE_OK, camera_work_release(frame.sequence));
+    TEST_ASSERT_EQUAL(VE_OK, camera_work_capture());
+}
+
 int main(void)
 {
     UNITY_BEGIN();
@@ -368,5 +430,7 @@ int main(void)
     RUN_TEST(test_scene_and_bars_options_and_configuration_error);
     RUN_TEST(test_capture_poll_does_not_dispatch_blocking_diagnostics);
     RUN_TEST(test_debug_mailbox_deliberate_capture_release_and_modes);
+    RUN_TEST(test_worker_defers_capture_and_keeps_frame_until_matching_release);
+    RUN_TEST(test_worker_can_discard_inference_result_and_accept_another_capture);
     return UNITY_END();
 }

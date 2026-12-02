@@ -5,12 +5,33 @@
 #include "app.h"
 #include "platform_buttons.h"
 #include "platform_motor.h"
+#if INFERENCE_LIVE
+#include "camera_work.h"
+#endif
 
 #include <stdio.h>
 
 #define APP_STACK_WORDS 2048U
 #define ADC_STACK_WORDS 256U
 #define STOP_STACK_WORDS 256U
+#if INFERENCE_LIVE
+#define CAMERA_STACK_WORDS 1024U
+static TaskHandle_t camera_handle;
+
+static void wake_camera(void)
+{
+    xTaskNotifyGive(camera_handle);
+}
+
+static void camera_task(void *argument)
+{
+    (void)argument;
+    for (;;) {
+        (void)ulTaskNotifyTake(pdTRUE, portMAX_DELAY);
+        while (camera_work_step()) { vTaskDelay(1U); }
+    }
+}
+#endif
 
 static app_adc_sample_t latest_adc;
 static TaskHandle_t stop_handle;
@@ -89,12 +110,17 @@ static void app_task(void *argument)
 
 void freertos_start(void)
 {
+#if INFERENCE_LIVE
+    if (xTaskCreate(camera_task, "Camera", CAMERA_STACK_WORDS, NULL,
+                    tskIDLE_PRIORITY + 1U, &camera_handle) != pdPASS) { return; }
+    camera_work_init(wake_camera);
+#endif
     if (xTaskCreate(stop_task, "STOP", STOP_STACK_WORDS, NULL,
-                    tskIDLE_PRIORITY + 3U, &stop_handle) == pdPASS &&
+                    tskIDLE_PRIORITY + 4U, &stop_handle) == pdPASS &&
         xTaskCreate(adc_task, "ADC", ADC_STACK_WORDS, NULL,
-                    tskIDLE_PRIORITY + 2U, NULL) == pdPASS &&
+                    tskIDLE_PRIORITY + 3U, NULL) == pdPASS &&
         xTaskCreate(app_task, "VerifEye", APP_STACK_WORDS, NULL,
-                    tskIDLE_PRIORITY + 1U, NULL) == pdPASS) {
+                    tskIDLE_PRIORITY + 2U, NULL) == pdPASS) {
         vTaskStartScheduler();
     }
 }

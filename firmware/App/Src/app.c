@@ -8,7 +8,7 @@
 #include "inference_diagnostic.h"
 #endif
 #if INFERENCE_LIVE
-#include "platform_inference.h"
+#include "camera_work.h"
 #include "platform_monitor.h"
 #endif
 #include "camera_service.h"
@@ -64,8 +64,10 @@ static ov5640_t camera; /* Read-only ID checks; configuration belongs to camera_
 #ifndef INSPECTION_SIMULATION
 static uint32_t camera_reported_sequence;
 #if INFERENCE_LIVE
-static enum { MODEL_CHECK_IDLE, MODEL_CHECK_WAIT_SENSOR, MODEL_CHECK_CAPTURING } model_check;
+static enum { MODEL_CHECK_IDLE, MODEL_CHECK_WAIT_SENSOR, MODEL_CHECK_CAPTURING, MODEL_CHECK_INFER } model_check;
 static uint32_t camera_initialized_ms;
+static uint32_t model_check_sequence, model_check_capture_us;
+static uint64_t model_check_started_us;
 #endif
 #endif
 
@@ -334,7 +336,7 @@ static bool camera_diagnostic_init(void)
 #if INFERENCE_LIVE
 static bool camera_diagnostics_busy(void)
 {
-    return model_check != MODEL_CHECK_IDLE || g_camera_debug.state == CAMERA_CAPTURING ||
+    return model_check != MODEL_CHECK_IDLE || camera_work_active() || g_camera_debug.state == CAMERA_CAPTURING ||
            g_camera_debug.state == CAMERA_FRAME_READY;
 }
 
@@ -361,8 +363,7 @@ static void model_check_process(uint32_t now_ms)
             return;
         }
         if ((uint32_t)(now_ms - camera_initialized_ms) < 500U) return; /* Sensor auto exposure. */
-        const ve_result_t started = g_camera_debug.color_bars != 0U
-            ? VE_UNSUPPORTED : camera_capture_request();
+        const ve_result_t started = camera_work_capture();
         if (started == VE_OK) {
             model_check = MODEL_CHECK_CAPTURING;
         } else {
@@ -371,22 +372,28 @@ static void model_check_process(uint32_t now_ms)
         }
     }
 
-    if (model_check != MODEL_CHECK_CAPTURING) return;
-    ve_frame_t frame;
-    const ve_result_t ready = camera_frame_get(&frame);
-    if (ready == VE_NOT_READY) return;
-    model_check = MODEL_CHECK_IDLE;
-    if (ready != VE_OK) {
-        model_check_error("capture", ready);
-        return;
+    if (model_check == MODEL_CHECK_CAPTURING) {
+        ve_frame_t frame;
+        const ve_result_t ready = camera_work_get_frame(&frame);
+        if (ready == VE_NOT_READY) return;
+        if (ready != VE_OK) {
+            model_check = MODEL_CHECK_IDLE;
+            model_check_error("capture", ready);
+            return;
+        }
+        model_check_sequence = frame.sequence;
+        model_check_capture_us = g_camera_debug.capture_elapsed_us;
+        model_check_started_us = g_camera_debug.started_at_us;
+        model_check = MODEL_CHECK_INFER;
     }
+    if (model_check != MODEL_CHECK_INFER) return;
 
     inference_result_t result;
-    const uint32_t capture_us = g_camera_debug.capture_elapsed_us;
-    const uint64_t started_at_us = g_camera_debug.started_at_us;
-    const ve_result_t status = platform_inference_run(&frame, &result);
-    const uint32_t request_to_result_ms = (uint32_t)((platform_camera_now_us() - started_at_us) / 1000U);
-    const ve_result_t released = camera_frame_release(frame.sequence);
+    const ve_result_t status = camera_work_infer(model_check_sequence, &result);
+    if (status == VE_BUSY) return;
+    model_check = MODEL_CHECK_IDLE;
+    const uint32_t request_to_result_ms = (uint32_t)((platform_camera_now_us() - model_check_started_us) / 1000U);
+    const ve_result_t released = camera_work_release(model_check_sequence);
     if (status != VE_OK || released != VE_OK) {
         model_check_error(status != VE_OK ? "inference" : "release",
                           status != VE_OK ? status : released);
@@ -395,7 +402,7 @@ static void model_check_process(uint32_t now_ms)
     printf("MODEL CHECK OK seq=%lu class=%u name=%s score_permille=%u capture_us=%lu preprocess_us=%lu invoke_us=%lu total_ms=%lu\r\n",
            (unsigned long)result.frame_sequence, (unsigned)result.class_id, result.class_name,
            (unsigned)result.peak_score_permille,
-           (unsigned long)capture_us, (unsigned long)result.preprocess_us,
+           (unsigned long)model_check_capture_us, (unsigned long)result.preprocess_us,
            (unsigned long)result.invoke_us, (unsigned long)request_to_result_ms);
     fflush(stdout);
 }
@@ -403,6 +410,9 @@ static void model_check_process(uint32_t now_ms)
 
 static void camera_diagnostic_poll(void)
 {
+#if INFERENCE_LIVE
+    if (camera_work_active()) { return; }
+#endif
     uint32_t camera_command = g_camera_debug.command;
 #if INFERENCE_LIVE
     if (camera_command != 0U && (inspection.automatic || model_check != MODEL_CHECK_IDLE ||

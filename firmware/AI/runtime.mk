@@ -46,7 +46,7 @@ $(BUILD_DIR)/AI/bundle.o: $(BUILD_DIR)/AI/bundle.c AI/backend.h $(BUILD_DIR)/inf
 endif
 
 AI_LINK ?= $(CC)
-INFERENCE_OBJECTS := $(addprefix $(BUILD_DIR)/,app.o inspection_services.o inference_diagnostic.o platform_inference.o platform_monitor.o)
+INFERENCE_OBJECTS := $(addprefix $(BUILD_DIR)/,app.o camera_work.o freertos_startup.o inspection_services.o inference_diagnostic.o platform_inference.o platform_monitor.o)
 $(INFERENCE_OBJECTS): private CFLAGS += -DINFERENCE_DIAGNOSTIC=$(INFERENCE_DIAGNOSTIC) -DINFERENCE_LIVE=$(INFERENCE_LIVE)
 $(INFERENCE_OBJECTS): AI/runtime.mk $(BUILD_DIR)/inference-mode
 .PHONY: inference-mode-check

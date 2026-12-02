@@ -69,7 +69,7 @@ static inspection_result_t recover_camera(void)
 {
     TEST_ASSERT_FALSE(borrowed);
     TEST_ASSERT_FALSE(motor_enabled);
-    TEST_ASSERT_TRUE(illuminated);
+    if (recoveries == 0U) { TEST_ASSERT_TRUE(illuminated); }
     ++recoveries;
     return recovery_result;
 }
@@ -819,6 +819,60 @@ static void failed_camera_recovery_does_not_try_to_capture_again(void)
     TEST_ASSERT_FALSE(illuminated);
 }
 
+static void stop_keeps_frame_while_inference_is_busy(void)
+{
+    manual_begin();
+    tick(10U);
+    tick(11U);
+    infer_result = INS_BUSY;
+    tick(12U);
+    TEST_ASSERT_EQUAL(INS_INFER, fsm.state);
+    TEST_ASSERT_EQUAL_UINT(0U, gates);
+
+    release_result = INS_BUSY;
+    input.stop = true;
+    tick(13U);
+    TEST_ASSERT_EQUAL(INS_ERR_STOP, fsm.error);
+    input.stop = false;
+    input.acknowledge = true;
+    tick(14U);
+    TEST_ASSERT_EQUAL(INS_FAULT, fsm.state);
+    TEST_ASSERT_TRUE(borrowed);
+
+    release_result = INS_OK;
+    input.acknowledge = true;
+    tick(15U);
+    TEST_ASSERT_EQUAL(INS_IDLE, fsm.state);
+    TEST_ASSERT_FALSE(borrowed);
+    TEST_ASSERT_EQUAL(INS_ERROR, latest.outcome);
+}
+
+static void stop_drains_async_recovery_before_acknowledgment(void)
+{
+    start_auto_with_uniform_frame();
+    recovery_result = INS_BUSY;
+    tick(13U);
+    TEST_ASSERT_EQUAL(INS_CAMERA_RECOVER, fsm.state);
+    TEST_ASSERT_FALSE(borrowed);
+
+    input.stop = true;
+    tick(14U);
+    TEST_ASSERT_EQUAL(INS_ERR_STOP, fsm.error);
+    TEST_ASSERT_FALSE(inspection_quiescent(&fsm));
+    input.stop = false;
+    input.sensor_raw = 2000U;
+    input.acknowledge = true;
+    tick(15U);
+    TEST_ASSERT_EQUAL(INS_FAULT, fsm.state);
+
+    recovery_result = INS_OK;
+    input.acknowledge = true;
+    tick(16U);
+    TEST_ASSERT_EQUAL(INS_IDLE, fsm.state);
+    TEST_ASSERT_TRUE(inspection_quiescent(&fsm));
+    TEST_ASSERT_EQUAL_UINT(1U, requests);
+}
+
 int main(void)
 {
     UNITY_BEGIN();
@@ -845,5 +899,7 @@ int main(void)
     RUN_TEST(uniform_frame_is_discarded_then_retried_after_recovery);
     RUN_TEST(second_uniform_frame_raises_camera_fault_and_keeps_motor_stopped);
     RUN_TEST(failed_camera_recovery_does_not_try_to_capture_again);
+    RUN_TEST(stop_keeps_frame_while_inference_is_busy);
+    RUN_TEST(stop_drains_async_recovery_before_acknowledgment);
     return UNITY_END();
 }

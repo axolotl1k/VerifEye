@@ -467,6 +467,7 @@ static void command_snap(const char *args)
     if (*args != '\0') { reply("Usage: snap\r\n"); }
     else if (inspection->state == INS_FAULT) { reply("snap: FAULT\r\n"); }
     else if (inspection->automatic) { reply("snap: requires MANUAL\r\n"); }
+    else if (inspection_active(inspection)) { reply("snap: BUSY\r\n"); }
     else if (!inspection->services->camera_available) { reply("snap: UNAVAILABLE\r\n"); }
     else
     {

@@ -133,6 +133,11 @@ static void process_fault(inspection_t *s, const inspection_input_t *in, uint32_
         if (r == INS_OK) { s->held = true; }
         if (r != INS_BUSY && r != INS_NOT_READY) { s->request_pending = false; }
     }
+    if (s->recovery_pending)
+    {
+        const inspection_result_t r = s->services->recover_camera();
+        s->recovery_pending = r == INS_BUSY || r == INS_NOT_READY;
+    }
     (void)release_frame(s);
     bool lights_safe = light_off(s, now);
     if (s->error_pending && !in->console_busy && in->storage_ready)
@@ -147,7 +152,7 @@ static void process_fault(inspection_t *s, const inspection_input_t *in, uint32_
     if (in->acknowledge && !in->stop && !in->beam_sample_paused &&
         in->sensor_ok && in->storage_ready && lights_safe &&
         (!s->config.sensor_calibrated || (s->beam_known && !s->blocked)) &&
-        !s->held && !s->request_pending && !s->error_pending)
+        !s->held && !s->request_pending && !s->recovery_pending && !s->error_pending)
     {
         if (s->gate_displaced && !s->io->gate(s->config.neutral_angle)) { return; }
         s->gate_displaced = false;
@@ -191,6 +196,8 @@ static void recover_camera(inspection_t *s, uint32_t now)
     if (!release_frame(s)) { fault(s, INS_ERR_RELEASE, now); return; }
     s->camera_retried = true;
     const inspection_result_t result = s->services->recover_camera();
+    s->recovery_pending = result == INS_BUSY || result == INS_NOT_READY;
+    if (s->recovery_pending) { return; }
     const uint32_t finished = s->io->now_ms == NULL ? now : s->io->now_ms();
     if (result != INS_OK) { fault(s, INS_ERR_CAMERA, finished); }
     else { enter(s, INS_LIGHT_PREPARE, finished); }
@@ -200,6 +207,7 @@ static void process_inference(inspection_t *s, uint32_t now)
 {
     inspection_prediction_t *p = &s->record.prediction;
     inspection_result_t r = s->services->infer(&s->frame, p);
+    if (r == INS_BUSY) { return; }
     if (r != INS_OK || p->model_used == s->services->simulation ||
         p->frame_sequence != s->frame.sequence || p->score_scale != s->config.score_scale ||
         (p->valid ? p->marker_class >= 16U : p->marker_class != UINT8_MAX))
@@ -438,7 +446,7 @@ bool inspection_active(const inspection_t *s)
 
 bool inspection_quiescent(const inspection_t *s)
 {
-    return !inspection_active(s) && !s->held && !s->request_pending;
+    return !inspection_active(s) && !s->held && !s->request_pending && !s->recovery_pending;
 }
 
 const char *inspection_state_name(inspection_state_t state)
