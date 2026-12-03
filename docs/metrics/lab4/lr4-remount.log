@@ -1,0 +1,8 @@
+[STORAGE] remount from=IO_ERROR status=OK duration_ms=33
+status: littlefs=OK mounted=1 read_only=0 cwd=/
+inspection=FAULT mode=MANUAL error=ERR_STORAGE raw=1274 beam=UNCALIBRATED camera=READY inference=READY motor=OFF
+HOST sort.csv and defect listing identical after remount
+
+HOST confirmed state after physical TRIGGER
+status: littlefs=OK mounted=1 read_only=0 cwd=/
+inspection=IDLE mode=MANUAL error=NONE raw=1314 beam=UNCALIBRATED camera=READY inference=READY motor=OFF

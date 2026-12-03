@@ -1,0 +1,7 @@
+build,repeat,host_reset_to_startup_ms,host_reset_to_camera_ms,host_reset_to_rtos_ready_ms
+lr4,1,214.952,567.835,576.734
+lr4,2,217.190,570.201,579.387
+lr4,3,214.128,567.260,576.360
+lr3,1,213.988,565.711,
+lr3,2,207.415,559.483,
+lr3,3,211.699,563.688,

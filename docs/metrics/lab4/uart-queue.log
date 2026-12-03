@@ -1,0 +1,167 @@
+MEASURE BEGIN scenario=S3 clock_hzHOST UART BURST commanded=600
+=216000000
+MEASURE RESULT scenario=S3 elapsed_ms=3831 task_load_permille=6 adc_missed_slots=0
+MEASURE MEMORY stack_start=1256 stack_peak_boot=1256 stack_reserved=4096 heap_start=1468 heap_arena=1468 heap_peak_boot=1468
+MEASURE UART overflow_lines=0 dropped_lines=292 rx_errors=0
+MEASURE UART_QUEUE full_lines=292
+MEASURE METRIC name=loop_period n=3831 min_us=960 avg_us=1000 max_us=1039
+MEASURE METRIC name=diagnostics_task n=3832 min_us=1 avg_us=1 max_us=5
+MEASURE METRIC name=adc_task n=1916 min_us=29 avg_us=29 max_us=33
+MEASURE METRIC name=buttons_task n=3832 min_us=2 avg_us=2 max_us=5
+MEASURE METRIC name=fsm_task n=3832 min_us=2 avg_us=2 max_us=6
+MEASURE METRIC name=console_task n=309 min_us=2117 avg_us=2137 max_us=7759
+MEASURE METRIC name=adc_period n=1915 min_us=1997 avg_us=1999 max_us=2002
+MEASURE METRIC name=adc_abs_jitter n=1915 min_us=0 avg_us=0 max_us=2
+MEASURE METRIC name=uart_reply n=309 min_us=4252 avg_us=88292 max_us=98114
+MEASURE METRIC name=flash_write n=0
+MEASURE METRIC name=trigger_accept n=0
+MEASURE METRIC name=stop_response n=0
+MEASURE METRIC name=beam_sample_to_inspection n=0
+MEASURE METRIC name=vsync_dma n=0
+MEASURE METRIC name=preprocess n=0
+MEASURE METRIC name=invoke n=0
+MEASURE METRIC name=inference_total n=0
+MEASURE METRIC name=box_cycle n=0
+MEASURE METRIC name=stop_systick n=0
+MEASURE RTOS CONFIG tick_hz=1000 clock_hz=216000000
+MEASURE RTOS HEAP reserved_bytes=28672 free_bytes=4056 min_free_bytes=4056 peak_used_bytes=24616
+MEASURE RTOS TASK name="VerifEye" priority=2 run_s=0.053730 load_permille=14 stack_usable_bytes=8188 stack_min_free_bytes=6968 id=6
+MEASURE RTOS TASK name="IDLE" priority=0 run_s=3.700090 load_permille=964 stack_usable_bytes=1020 stack_min_free_bytes=980 id=7
+MEASURE RTOS TASK name="ADC" priority=3 run_s=0.066457 load_permille=17 stack_usable_bytes=1020 stack_min_free_bytes=856 id=5
+MEASURE RTOS TASK name="Camera" priority=1 run_s=0.000000 load_permille=0 stack_usable_bytes=4092 stack_min_free_bytes=3988 id=1
+MEASURE RTOS TASK name="LittleFS" priority=1 run_s=0.000000 load_permille=0 stack_usable_bytes=4092 stack_min_free_bytes=3988 id=2
+MEASURE RTOS TASK name="STOP" priority=4 run_s=0.000080 load_permille=0 stack_usable_bytes=1020 stack_min_free_bytes=868 id=4
+MEASURE RTOS TASK name="UART CLI" priority=2 run_s=0.015620 load_permille=4 stack_usable_bytes=4092 stack_min_free_bytes=3368 id=3
+MEASURE RTOS METRIC name=tick_handler n=3836 min_cycles=122 avg_cycles=256 max_cycles=804
+MEASURE RTOS METRIC name=notify_to_task n=16 min_cycles=670 avg_cycles=707 max_cycles=1085
+MEASURE RTOS METRIC name=mode_isr_to_task n=0
+MEASURE RTOS TRACE n=128 stop=0 stop_offset_cycles=0
+MEASURE RTOS SWITCH offset_cycles=0 task_id=6
+MEASURE RTOS SWITCH offset_cycles=2765 task_id=7
+MEASURE RTOS SWITCH offset_cycles=208514 task_id=6
+MEASURE RTOS SWITCH offset_cycles=211181 task_id=7
+MEASURE RTOS SWITCH offset_cycles=424571 task_id=5
+MEASURE RTOS SWITCH offset_cycles=432001 task_id=6
+MEASURE RTOS SWITCH offset_cycles=434717 task_id=7
+MEASURE RTOS SWITCH offset_cycles=640525 task_id=6
+MEASURE RTOS SWITCH offset_cycles=643198 task_id=7
+MEASURE RTOS SWITCH offset_cycles=856560 task_id=5
+MEASURE RTOS SWITCH offset_cycles=863971 task_id=6
+MEASURE RTOS SWITCH offset_cycles=866710 task_id=7
+MEASURE RTOS SWITCH offset_cycles=1072514 task_id=6
+MEASURE RTOS SWITCH offset_cycles=1075159 task_id=7
+MEASURE RTOS SWITCH offset_cycles=1288560 task_id=5
+MEASURE RTOS SWITCH offset_cycles=1295991 task_id=6
+MEASURE RTOS SWITCH offset_cycles=1298709 task_id=7
+MEASURE RTOS SWITCH offset_cycles=1504525 task_id=6
+MEASURE RTOS SWITCH offset_cycles=1507204 task_id=7
+MEASURE RTOS SWITCH offset_cycles=1720559 task_id=5
+MEASURE RTOS SWITCH offset_cycles=1727987 task_id=6
+MEASURE RTOS SWITCH offset_cycles=1730766 task_id=7
+MEASURE RTOS SWITCH offset_cycles=1936514 task_id=6
+MEASURE RTOS SWITCH offset_cycles=1939140 task_id=7
+MEASURE RTOS SWITCH offset_cycles=2152560 task_id=5
+MEASURE RTOS SWITCH offset_cycles=2160017 task_id=6
+MEASURE RTOS SWITCH offset_cycles=2162682 task_id=7
+MEASURE RTOS SWITCH offset_cycles=2368525 task_id=6
+MEASURE RTOS SWITCH offset_cycles=2371179 task_id=7
+MEASURE RTOS SWITCH offset_cycles=2584559 task_id=5
+MEASURE RTOS SWITCH offset_cycles=2591988 task_id=6
+MEASURE RTOS SWITCH offset_cycles=2594682 task_id=7
+MEASURE RTOS SWITCH offset_cycles=2800524 task_id=6
+MEASURE RTOS SWITCH offset_cycles=2803173 task_id=7
+MEASURE RTOS SWITCH offset_cycles=3016571 task_id=5
+MEASURE RTOS SWITCH offset_cycles=3024002 task_id=6
+MEASURE RTOS SWITCH offset_cycles=3026723 task_id=7
+MEASURE RTOS SWITCH offset_cycles=3232525 task_id=6
+MEASURE RTOS SWITCH offset_cycles=3235223 task_id=7
+MEASURE RTOS SWITCH offset_cycles=3448560 task_id=5
+MEASURE RTOS SWITCH offset_cycles=3456013 task_id=6
+MEASURE RTOS SWITCH offset_cycles=3458731 task_id=7
+MEASURE RTOS SWITCH offset_cycles=3664525 task_id=6
+MEASURE RTOS SWITCH offset_cycles=3667170 task_id=7
+MEASURE RTOS SWITCH offset_cycles=3880559 task_id=5
+MEASURE RTOS SWITCH offset_cycles=3888010 task_id=6
+MEASURE RTOS SWITCH offset_cycles=3890770 task_id=7
+MEASURE RTOS SWITCH offset_cycles=4096525 task_id=6
+MEASURE RTOS SWITCH offset_cycles=4099155 task_id=7
+MEASURE RTOS SWITCH offset_cycles=4312560 task_id=5
+MEASURE RTOS SWITCH offset_cycles=4319989 task_id=6
+MEASURE RTOS SWITCH offset_cycles=4322695 task_id=7
+MEASURE RTOS SWITCH offset_cycles=4528514 task_id=6
+MEASURE RTOS SWITCH offset_cycles=4531171 task_id=7
+MEASURE RTOS SWITCH offset_cycles=4744560 task_id=5
+MEASURE RTOS SWITCH offset_cycles=4751978 task_id=6
+MEASURE RTOS SWITCH offset_cycles=4754722 task_id=7
+MEASURE RTOS SWITCH offset_cycles=4960524 task_id=6
+MEASURE RTOS SWITCH offset_cycles=4963155 task_id=7
+MEASURE RTOS SWITCH offset_cycles=5176560 task_id=5
+MEASURE RTOS SWITCH offset_cycles=5183988 task_id=6
+MEASURE RTOS SWITCH offset_cycles=5186776 task_id=7
+MEASURE RTOS SWITCH offset_cycles=5392525 task_id=6
+MEASURE RTOS SWITCH offset_cycles=5395183 task_id=7
+MEASURE RTOS SWITCH offset_cycles=5608570 task_id=5
+MEASURE RTOS SWITCH offset_cycles=5616008 task_id=6
+MEASURE RTOS SWITCH offset_cycles=5618697 task_id=7
+MEASURE RTOS SWITCH offset_cycles=5824525 task_id=6
+MEASURE RTOS SWITCH offset_cycles=5827171 task_id=7
+MEASURE RTOS SWITCH offset_cycles=6040560 task_id=5
+MEASURE RTOS SWITCH offset_cycles=6047967 task_id=6
+MEASURE RTOS SWITCH offset_cycles=6050713 task_id=7
+MEASURE RTOS SWITCH offset_cycles=6256513 task_id=6
+MEASURE RTOS SWITCH offset_cycles=6259158 task_id=7
+MEASURE RTOS SWITCH offset_cycles=6472559 task_id=5
+MEASURE RTOS SWITCH offset_cycles=6479952 task_id=6
+MEASURE RTOS SWITCH offset_cycles=6482660 task_id=7
+MEASURE RTOS SWITCH offset_cycles=6688514 task_id=6
+MEASURE RTOS SWITCH offset_cycles=6691129 task_id=7
+MEASURE RTOS SWITCH offset_cycles=6904570 task_id=5
+MEASURE RTOS SWITCH offset_cycles=6912008 task_id=6
+MEASURE RTOS SWITCH offset_cycles=6914721 task_id=7
+MEASURE RTOS SWITCH offset_cycles=7120525 task_id=6
+MEASURE RTOS SWITCH offset_cycles=7123176 task_id=7
+MEASURE RTOS SWITCH offset_cycles=7336559 task_id=5
+MEASURE RTOS SWITCH offset_cycles=7343994 task_id=6
+MEASURE RTOS SWITCH offset_cycles=7346765 task_id=7
+MEASURE RTOS SWITCH offset_cycles=7552525 task_id=6
+MEASURE RTOS SWITCH offset_cycles=7555177 task_id=7
+MEASURE RTOS SWITCH offset_cycles=7768571 task_id=5
+MEASURE RTOS SWITCH offset_cycles=7776016 task_id=6
+MEASURE RTOS SWITCH offset_cycles=7778756 task_id=7
+MEASURE RTOS SWITCH offset_cycles=7984525 task_id=6
+MEASURE RTOS SWITCH offset_cycles=7987201 task_id=7
+MEASURE RTOS SWITCH offset_cycles=8200571 task_id=5
+MEASURE RTOS SWITCH offset_cycles=8207991 task_id=6
+MEASURE RTOS SWITCH offset_cycles=8210737 task_id=7
+MEASURE RTOS SWITCH offset_cycles=8416514 task_id=6
+MEASURE RTOS SWITCH offset_cycles=8419160 task_id=7
+MEASURE RTOS SWITCH offset_cycles=8632571 task_id=5
+MEASURE RTOS SWITCH offset_cycles=8640011 task_id=6
+MEASURE RTOS SWITCH offset_cycles=8642754 task_id=7
+MEASURE RTOS SWITCH offset_cycles=8848513 task_id=6
+MEASURE RTOS SWITCH offset_cycles=8851188 task_id=7
+MEASURE RTOS SWITCH offset_cycles=9064571 task_id=5
+MEASURE RTOS SWITCH offset_cycles=9072003 task_id=6
+MEASURE RTOS SWITCH offset_cycles=9074756 task_id=7
+MEASURE RTOS SWITCH offset_cycles=9280514 task_id=6
+MEASURE RTOS SWITCH offset_cycles=9283209 task_id=7
+MEASURE RTOS SWITCH offset_cycles=9496571 task_id=5
+MEASURE RTOS SWITCH offset_cycles=9503997 task_id=6
+MEASURE RTOS SWITCH offset_cycles=9506800 task_id=7
+MEASURE RTOS SWITCH offset_cycles=9712514 task_id=6
+MEASURE RTOS SWITCH offset_cycles=9715197 task_id=7
+MEASURE RTOS SWITCH offset_cycles=9928560 task_id=5
+MEASURE RTOS SWITCH offset_cycles=9936000 task_id=6
+MEASURE RTOS SWITCH offset_cycles=9938733 task_id=7
+MEASURE RTOS SWITCH offset_cycles=10144514 task_id=6
+MEASURE RTOS SWITCH offset_cycles=10147171 task_id=7
+MEASURE RTOS SWITCH offset_cycles=10360560 task_id=5
+MEASURE RTOS SWITCH offset_cycles=10367974 task_id=6
+MEASURE RTOS SWITCH offset_cycles=10370773 task_id=7
+MEASURE RTOS SWITCH offset_cycles=10576527 task_id=6
+MEASURE RTOS SWITCH offset_cycles=10579195 task_id=7
+MEASURE RTOS SWITCH offset_cycles=10666308 task_id=3
+MEASURE RTOS SWITCH offset_cycles=10669445 task_id=7
+MEASURE RTOS SWITCH offset_cycles=10792601 task_id=5
+MEASURE RTOS SWITCH offset_cycles=10800059 task_id=6
+MEASURE END scenario=S3

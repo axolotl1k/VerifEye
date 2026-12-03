@@ -1,0 +1,17 @@
+tests/test_inspection_modes.c:430:manual_trigger_sorts_once_and_restores_preview_light:PASS
+tests/test_inspection_modes.c:431:accepted_box_keeps_gate_straight:PASS
+tests/test_inspection_modes.c:432:manual_inspection_waits_for_a_fresh_task_sample:PASS
+tests/test_inspection_modes.c:433:manual_jam_keeps_light_until_trigger_recovers_with_clear_beam:PASS
+tests/test_inspection_modes.c:434:tuned_jam_timeout_applies_to_next_inspection:PASS
+tests/test_inspection_modes.c:435:auto_checks_beam_only_after_normal_light_returns:PASS
+tests/test_inspection_modes.c:436:manual_stop_survives_release_and_restores_preview_light:PASS
+tests/test_inspection_modes.c:437:fast_stop_measures_motor_cut_before_the_fsm_and_requires_ack:PASS
+tests/test_inspection_modes.c:438:tuning_applies_to_next_inspection_and_rejects_unsafe_changes:PASS
+tests/test_inspection_modes.c:439:beam_tuning_and_saved_motion_settings_survive_reboot:PASS
+tests/test_inspection_modes.c:440:storage_remount_keeps_fault_latched_until_trigger:PASS
+tests/test_inspection_modes.c:441:storage_remount_is_bounded_and_skips_full_flash:PASS
+tests/test_inspection_modes.c:442:storage_worker_serializes_records_remount_and_console_access:PASS
+
+-----------------------
+13 Tests 0 Failures 0 Ignored 
+OK
