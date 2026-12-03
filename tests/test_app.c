@@ -79,6 +79,51 @@ static void test_measurement_window_reports_wraparound_and_reaction(void)
     expect_log("MEASURE END scenario=S3");
 }
 
+static void test_measurement_reports_rtos_task_deltas_and_memory(void)
+{
+    TEST_ASSERT_TRUE(app_init());
+    app_rtos_stats = (platform_rtos_stats_t){
+        .count = 2U, .clock_hz = 1000000U, .tick_hz = 1000U, .heap_reserved = 28672U,
+        .heap_free = 3600U, .heap_min_free = 3500U,
+        .tasks = {
+            {.name = "ADC", .id = 2U, .priority = 3U, .cycles = UINT64_C(9000000000),
+             .stack_usable_bytes = 1020U, .stack_min_free_bytes = 800U},
+            {.name = "IDLE", .id = 7U, .cycles = UINT64_C(8000000000)},
+        },
+    };
+    strcpy(app_uart_line, "measure start S3");
+    TEST_ASSERT_TRUE(console_process());
+    TEST_ASSERT_TRUE(app_rtos_trace_enabled);
+    (void)measurements_loop_start(0U);
+
+    const platform_rtos_task_t adc = app_rtos_stats.tasks[0];
+    app_rtos_stats.tasks[0] = app_rtos_stats.tasks[1];
+    app_rtos_stats.tasks[0].cycles += 750000U;
+    app_rtos_stats.tasks[1] = adc;
+    app_rtos_stats.tasks[1].cycles += 250000U;
+    app_perf_cycles = 1000000U;
+    app_perf_ms = 1000U;
+    app_rtos_overhead = (platform_rtos_overhead_t){
+        .timings = {
+            [RTOS_TICK_HANDLER] = {.count = 2U, .min_cycles = 180U, .max_cycles = 220U, .sum_cycles = 400U},
+            [RTOS_NOTIFY_SWITCH] = {.count = 1U, .min_cycles = 250U, .max_cycles = 250U, .sum_cycles = 250U},
+            [RTOS_MODE_ISR_TO_TASK] = {.count = 3U, .min_cycles = 290U, .max_cycles = 410U, .sum_cycles = 1050U},
+        },
+        .trace_count = 2U, .trace_has_stop = true, .stop_offset_cycles = 38U,
+    };
+    strcpy(app_uart_line, "measure stop");
+    TEST_ASSERT_TRUE(console_process());
+    expect_log("MEASURE RTOS CONFIG tick_hz=1000 clock_hz=1000000");
+    expect_log("MEASURE RTOS HEAP reserved_bytes=28672 free_bytes=3600 min_free_bytes=3500 peak_used_bytes=25172");
+    expect_log("name=\"IDLE\" priority=0 run_s=0.750000 load_permille=750");
+    expect_log("name=\"ADC\" priority=3 run_s=0.250000 load_permille=250 stack_usable_bytes=1020 stack_min_free_bytes=800");
+    expect_log("name=tick_handler n=2 min_cycles=180 avg_cycles=200 max_cycles=220");
+    expect_log("name=notify_to_task n=1 min_cycles=250 avg_cycles=250 max_cycles=250");
+    expect_log("name=mode_isr_to_task n=3 min_cycles=290 avg_cycles=350 max_cycles=410");
+    expect_log("MEASURE RTOS TRACE n=2 stop=1 stop_offset_cycles=38");
+    expect_log("MEASURE RTOS SWITCH offset_cycles=42 task_id=3\r\nMEASURE END scenario=S3");
+}
+
 static void test_app_initializes_and_reports_verified_checks(void)
 {
     TEST_ASSERT_TRUE(app_init());
@@ -835,6 +880,7 @@ int main(void)
 {
     UNITY_BEGIN();
     RUN_TEST(test_measurement_window_reports_wraparound_and_reaction);
+    RUN_TEST(test_measurement_reports_rtos_task_deltas_and_memory);
     RUN_TEST(test_console_routes_control_to_the_app_and_handles_echo_locally);
     RUN_TEST(test_app_initializes_and_reports_verified_checks);
     RUN_TEST(test_app_rejects_failed_initialization);

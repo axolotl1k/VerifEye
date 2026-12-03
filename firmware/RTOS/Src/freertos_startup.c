@@ -1,5 +1,6 @@
 #include "freertos_startup.h"
 #include "freertos_console.h"
+#include "freertos_stats.h"
 #include "freertos_storage.h"
 
 #include "FreeRTOS.h"
@@ -7,6 +8,7 @@
 #include "app.h"
 #include "platform_buttons.h"
 #include "platform_motor.h"
+#include "platform_perf.h"
 #if INFERENCE_LIVE
 #include "camera_work.h"
 #endif
@@ -37,11 +39,27 @@ static void camera_task(void *argument)
 
 static app_adc_sample_t latest_adc;
 static TaskHandle_t stop_handle;
+static volatile uint32_t button_irq_cycles, mode_irq_cycles, probe_sent_cycles;
+
+enum { STOP_MODE_EDGE = 1U, STOP_SWITCH_PROBE = 2U, STOP_PROBE_SAMPLES = 16U };
+
+void freertos_mark_button_irq_entry(void) { button_irq_cycles = platform_perf_cycles(); }
+
+void freertos_probe_context_switch(void)
+{
+    if (stop_handle == NULL) { return; }
+    for (unsigned i = 0U; i < STOP_PROBE_SAMPLES; ++i)
+    {
+        probe_sent_cycles = platform_perf_cycles();
+        (void)xTaskNotify(stop_handle, STOP_SWITCH_PROBE, eSetBits);
+    }
+}
 
 static void wake_stop_from_isr(void)
 {
     BaseType_t woken = pdFALSE;
-    vTaskNotifyGiveFromISR(stop_handle, &woken);
+    mode_irq_cycles = button_irq_cycles;
+    (void)xTaskNotifyFromISR(stop_handle, STOP_MODE_EDGE, eSetBits, &woken);
     portYIELD_FROM_ISR(woken);
 }
 
@@ -64,6 +82,7 @@ static void stop_task(void *argument)
                                                                : APP_MODE_STOP_HOLD_MS;
             if (HAL_GetTick() - mode.changed_at_ms >= needed_ms) {
                 platform_motor_latch_stop(mode.changed_at_ms, mode.changed_at_cycles);
+                freertos_trace_stop();
                 handled = true;
                 handled_cycles = mode.changed_at_cycles;
             } else {
@@ -71,7 +90,18 @@ static void stop_task(void *argument)
             }
         }
         taskEXIT_CRITICAL();
-        (void)ulTaskNotifyTake(pdTRUE, wait);
+        uint32_t events;
+        const BaseType_t notified = xTaskNotifyWait(0U, UINT32_MAX, &events, wait);
+        const uint32_t resumed = platform_perf_cycles();
+        if (notified == pdTRUE && (events & STOP_MODE_EDGE) != 0U)
+        {
+            const uint32_t elapsed = resumed - mode_irq_cycles;
+            if (elapsed <= INT32_MAX) { freertos_record_timing(RTOS_MODE_ISR_TO_TASK, elapsed); }
+        }
+        if (notified == pdTRUE && (events & STOP_SWITCH_PROBE) != 0U)
+        {
+            freertos_record_timing(RTOS_NOTIFY_SWITCH, resumed - probe_sent_cycles);
+        }
     }
 }
 

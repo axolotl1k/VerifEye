@@ -15,6 +15,7 @@ typedef enum {
 bool measurements_start(char scenario);
 bool measurements_stop(void);
 bool measurements_active(void);
+bool measurements_report_tasks(void);
 uint32_t measurements_loop_start(uint32_t now_ms);
 uint32_t measurements_mark(void);
 uint32_t measurements_task_end(measurement_t task, uint32_t started);

@@ -22,6 +22,7 @@
 #include "stm32f7xx_it.h"
 /* Private includes ----------------------------------------------------------*/
 /* USER CODE BEGIN Includes */
+#include "freertos_startup.h"
 #include "platform_camera.h"
 /* USER CODE END Includes */
 
@@ -227,7 +228,7 @@ void USART2_IRQHandler(void)
 void EXTI15_10_IRQHandler(void)
 {
   /* USER CODE BEGIN EXTI15_10_IRQn 0 */
-
+  freertos_mark_button_irq_entry();
   /* USER CODE END EXTI15_10_IRQn 0 */
   HAL_GPIO_EXTI_IRQHandler(BTN_TRIG_Pin);
   HAL_GPIO_EXTI_IRQHandler(BTN_MODE_Pin);

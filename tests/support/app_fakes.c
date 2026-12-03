@@ -12,6 +12,7 @@
 #include "platform_leds.h"
 #include "platform_motor.h"
 #include "platform_perf.h"
+#include "platform_rtos.h"
 #include "platform_backlight.h"
 #include "platform_flash.h"
 #include "platform_camera.h"
@@ -48,6 +49,9 @@ bool app_motor_enabled;
 static bool motor_stop_latched, motor_stop_pending;
 static platform_motor_stop_t motor_stop_event;
 uint32_t app_perf_ms, app_perf_cycles;
+platform_rtos_stats_t app_rtos_stats;
+platform_rtos_overhead_t app_rtos_overhead;
+bool app_rtos_trace_enabled;
 char app_uart_line[128], app_uart_output[1024];
 unsigned app_uart_write_calls, app_uart_fail_at;
 bool app_log_write_ok;
@@ -95,6 +99,9 @@ void app_fakes_reset(void)
     app_motor_enabled = false;
     motor_stop_latched = motor_stop_pending = false;
     app_perf_ms = app_perf_cycles = 0U;
+    app_rtos_stats = (platform_rtos_stats_t){0};
+    app_rtos_overhead = (platform_rtos_overhead_t){0};
+    app_rtos_trace_enabled = false;
     app_photo_ok = true;
     app_echo_ok = true;
     app_uart_line[0] = '\0';
@@ -526,6 +533,18 @@ uint32_t platform_perf_lock(void) { return 0U; }
 void platform_perf_unlock(uint32_t state) { (void)state; }
 uint32_t platform_perf_ms(void) { return app_perf_ms; }
 uint32_t platform_perf_clock_hz(void) { return 1000000U; }
+bool platform_rtos_snapshot(platform_rtos_stats_t *stats)
+{
+    if (app_rtos_stats.count == 0U) { return false; }
+    *stats = app_rtos_stats;
+    return true;
+}
+void platform_rtos_measure_begin(bool trace) { app_rtos_trace_enabled = trace; }
+void platform_rtos_measure_end(platform_rtos_overhead_t *overhead) { *overhead = app_rtos_overhead; }
+platform_rtos_trace_event_t platform_rtos_trace_event(uint32_t index)
+{
+    return (platform_rtos_trace_event_t){.offset_cycles = index * 42U, .task_id = index + 2U};
+}
 platform_perf_memory_t platform_perf_memory(void)
 {
     return (platform_perf_memory_t){.stack_used = 200U, .stack_reserved = 4096U};

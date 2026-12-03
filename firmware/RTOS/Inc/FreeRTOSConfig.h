@@ -2,6 +2,7 @@
 #define FREERTOS_CONFIG_H
 
 #include "main.h"
+#include "freertos_stats.h"
 
 #define configCPU_CLOCK_HZ                     (SystemCoreClock)
 #define configTICK_RATE_HZ                      1000U
@@ -15,6 +16,13 @@
 #define configTOTAL_HEAP_SIZE                  (28U * 1024U)
 #define configCHECK_FOR_STACK_OVERFLOW         2
 #define configUSE_MALLOC_FAILED_HOOK           1
+#define configUSE_TRACE_FACILITY               1
+#define configRECORD_STACK_HIGH_ADDRESS        1
+#define configGENERATE_RUN_TIME_STATS          1
+#define configRUN_TIME_COUNTER_TYPE           uint64_t
+#define portCONFIGURE_TIMER_FOR_RUN_TIME_STATS() freertos_runtime_start()
+#define portGET_RUN_TIME_COUNTER_VALUE()      freertos_runtime_cycles()
+#define traceTASK_SWITCHED_IN()                freertos_trace_switch_in(pxCurrentTCB->uxTCBNumber)
 
 #define configUSE_IDLE_HOOK                    0
 #define configUSE_TICK_HOOK                    0
@@ -40,6 +48,5 @@
 
 #define vPortSVCHandler    SVC_Handler
 #define xPortPendSVHandler PendSV_Handler
-#define xPortSysTickHandler SysTick_Handler
 
 #endif

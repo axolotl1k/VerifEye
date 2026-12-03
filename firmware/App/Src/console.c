@@ -858,6 +858,11 @@ static void dispatch_app(void *argument)
     else if (strcmp(command, "status") == 0) { command_status(args); }
     else if (strcmp(command, "stats") == 0) { command_stats(args); }
     else if (strcmp(command, "measure") == 0) { command_measure(args); }
+    else if (strcmp(command, "tasks") == 0 && *args == '\0')
+    {
+        if (measurements_active()) { reply("tasks: finish measurement first\r\n"); }
+        else { reply(measurements_report_tasks() ? "tasks: report on USART3\r\n" : "tasks: unavailable\r\n"); }
+    }
 }
 
 static void dispatch(char *line)
@@ -889,7 +894,7 @@ static void dispatch(char *line)
               "tune jam_retry <0|1>\r\n"
                "tune beam <block_adc> <clear_adc> [high|low] | tune save\r\n"
               "tune angles <pass_deg> <reject_deg> <idle_deg>\r\n"
-              "measure start <S1|S2|S3> | measure stop\r\n");
+              "measure start <S1|S2|S3> | measure stop | tasks\r\n");
 #ifdef INSPECTION_SIMULATION
         reply("simulate <pass|reject>\r\n");
 #endif
