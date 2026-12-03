@@ -43,5 +43,6 @@ cat sample.txt
 - [Звіт з лабораторної роботи №1](docs/Lab1_report.pdf)
 - [Звіт з лабораторної роботи №2](docs/Lab2_report.pdf)
 - [Звіт з лабораторної роботи №3](docs/Lab3_report.pdf)
+- [Звіт з лабораторної роботи №4](docs/Lab4_report.pdf)
 
 Конфігурація STM32CubeMX зберігається у [`firmware/firmware.ioc`](firmware/firmware.ioc). Роботу зовнішніх модулів буде перевірено після їх підключення.
