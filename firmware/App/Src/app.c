@@ -517,11 +517,6 @@ bool app_init(void)
         return false;
     }
 
-    if (!servo_set_angle(&servo, GATE_IDLE_ANGLE))
-    {
-        return false;
-    }
-
     platform_leds_set(false, false, false);
 
     platform_camera_power_on();
@@ -536,6 +531,26 @@ bool app_init(void)
     storage_state = flash_ok ? storage_init(&flash) : STORAGE_IO;
     const bool storage_ok = storage_state == STORAGE_OK;
     if (!storage_ok) { platform_leds_set(false, false, true); }
+
+    inspection_config_t config = inspection_config;
+    if (storage_ok)
+    {
+        storage_result_t saved = storage_load_settings(&config);
+        if (saved == STORAGE_OK &&
+            (!inspection_motion_config_valid(&config) || !inspection_beam_config_valid(&config)))
+        {
+            saved = STORAGE_INVALID;
+        }
+        if (saved != STORAGE_OK)
+        {
+            config = inspection_config;
+            if (saved != STORAGE_NOT_FOUND)
+            {
+                printf("[SETTINGS] load=%s defaults=1\r\n", storage_result_text(saved));
+            }
+        }
+    }
+    if (!servo_set_angle(&servo, config.neutral_angle)) { return false; }
 
     uint16_t startup_raw = 0U, startup_mv = 0U;
     const bool adc_ok = photoresistor_read(&photoresistor, &startup_raw, &startup_mv) && startup_raw <= 4095U;
@@ -556,7 +571,7 @@ bool app_init(void)
     printf(" USART2    | status=%-5s check=rx_start baud=115200\r\n",
            uart_ok ? "OK" : "ERROR");
     printf(" Servo     | status=%-5s check=pwm_start target_deg=%u\r\n",
-           servo_ok ? "OK" : "ERROR", GATE_IDLE_ANGLE);
+           servo_ok ? "OK" : "ERROR", (unsigned)config.neutral_angle);
     printf("------------------------------------------------------------\r\n");
     printf(" Bring-up  | status=%s\r\n",
            bring_up_ok ? "OK" : "ERROR");
@@ -621,7 +636,7 @@ bool app_init(void)
     mode_press_cycles = mode.changed_at_cycles;
     stop_measure_pending = false;
     storage_remount_attempted = storage_remount_pending = false;
-    const bool inspection_ok = inspection_init(&inspection, &inspection_config,
+    const bool inspection_ok = inspection_init(&inspection, &config,
                                                services, &inspection_io);
     if (inspection_ok)
     {

@@ -36,6 +36,8 @@ char app_written_path[128], app_written_text[128];
 static bool app_cat_sent;
 bool app_uart_blank_line, app_cat_no_newline;
 static unsigned directory_kind, directory_index;
+static bool settings_saved;
+static inspection_config_t saved_settings;
 storage_result_t app_storage_result;
 storage_result_t app_remount_result;
 unsigned app_storage_remount_calls;
@@ -81,6 +83,7 @@ void app_fakes_reset(void)
     app_written_text[0] = '\0';
     app_cat_sent = false;
     app_storage_result = STORAGE_OK;
+    settings_saved = false;
     app_remount_result = STORAGE_OK;
     app_storage_remount_calls = 0U;
     app_camera_reads = 0;
@@ -141,6 +144,22 @@ storage_result_t storage_remount(void)
 storage_result_t storage_reformat(void)
 {
     return storage_provision();
+}
+
+storage_result_t storage_load_settings(inspection_config_t *config)
+{
+    if (!settings_saved) { return STORAGE_NOT_FOUND; }
+    *config = saved_settings;
+    config->sensor_calibrated = false;
+    return STORAGE_OK;
+}
+
+storage_result_t storage_save_settings(const inspection_config_t *config)
+{
+    if (app_check_result != STORAGE_OK) { return app_check_result; }
+    saved_settings = *config;
+    settings_saved = true;
+    return STORAGE_OK;
 }
 
 storage_result_t storage_append_sort(const storage_sort_record_t *record)

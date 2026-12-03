@@ -302,7 +302,9 @@ static void stream_snapshot_row(void)
 static bool internal_path(const char *path)
 {
     return strcmp(path, "/defects/.pending") == 0 ||
-           strcmp(path, "/defects/.sim-pending") == 0;
+           strcmp(path, "/defects/.sim-pending") == 0 ||
+           strcmp(path, STORAGE_SETTINGS_PATH) == 0 ||
+           strcmp(path, STORAGE_PENDING_SETTINGS_PATH) == 0;
 }
 
 static void command_path(const char *command, char *args)
@@ -429,6 +431,7 @@ static void command_tune(char *args)
         "       tune <gate_hold|motor_settle|motor_release|light_settle|jam_timeout|beam_confirm> <ms>\r\n"
         "       tune jam_retry <0|1>\r\n"
         "       tune beam <block_adc> <clear_adc> [high|low]\r\n"
+        "       tune save\r\n"
         "       tune angles <pass_deg> <reject_deg> <idle_deg>\r\n";
     const char *setting = take_word(&args);
     inspection_config_t config = inspection->config;
@@ -800,6 +803,38 @@ static void query_quiescent(void *argument) { *(bool *)argument = inspection_qui
 
 static void apply_format_status(void *argument) { *storage_status = *(const storage_result_t *)argument; }
 
+typedef struct {
+    inspection_config_t config;
+    bool ready;
+    storage_result_t status;
+} settings_save_t;
+
+static void capture_settings(void *argument)
+{
+    settings_save_t *save = argument;
+    save->ready = can_edit_settings();
+    if (save->ready) { save->config = inspection->config; }
+}
+
+static void write_settings(void *argument)
+{
+    settings_save_t *save = argument;
+    save->status = storage_save_settings(&save->config);
+}
+
+static void command_save_settings(void)
+{
+    settings_save_t save = {0};
+    atomic_store(&storage_reserved, true);
+    (void)call_app(capture_settings, &save);
+    if (save.ready && !storage_work_call(write_settings, &save)) { save.status = STORAGE_BUSY; }
+    atomic_store(&storage_reserved, false);
+
+    if (!save.ready) { reply("tune save: requires IDLE in MANUAL\r\n"); }
+    else if (save.status == STORAGE_OK) { reply("tune save: OK\r\n"); }
+    else { result("tune save", save.status); }
+}
+
 static void dispatch_app(void *argument)
 {
     const console_command_t *request = argument;
@@ -833,7 +868,8 @@ static void dispatch(char *line)
     const char *command = take_word(&args);
 
     if (*command == '\0') { return; }
-    if (uses_storage(command))
+    if (strcmp(command, "tune") == 0 && strcmp(args, "save") == 0) { command_save_settings(); }
+    else if (uses_storage(command))
     {
         atomic_store(&storage_reserved, true);
         bool quiescent;
@@ -851,7 +887,7 @@ static void dispatch(char *line)
               "storage test | gate <angle> | snap | stats [reset] | echo [text] | light <0..100|on|off>\r\n"
               "tune | tune <gate_hold|motor_settle|motor_release|light_settle|jam_timeout|beam_confirm> <ms>\r\n"
               "tune jam_retry <0|1>\r\n"
-               "tune beam <block_adc> <clear_adc> [high|low]\r\n"
+               "tune beam <block_adc> <clear_adc> [high|low] | tune save\r\n"
               "tune angles <pass_deg> <reject_deg> <idle_deg>\r\n"
               "measure start <S1|S2|S3> | measure stop\r\n");
 #ifdef INSPECTION_SIMULATION

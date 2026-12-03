@@ -296,6 +296,41 @@ static void tuning_applies_to_next_inspection_and_rejects_unsafe_changes(void)
     TEST_ASSERT_EQUAL_UINT16(88U, app_angle);
 }
 
+static void beam_tuning_and_saved_motion_settings_survive_reboot(void)
+{
+    strcpy(app_uart_line, "tune beam 2400 2000 high");
+    app_process(1U);
+    TEST_ASSERT_NOT_NULL(strstr(app_uart_output, "block_adc=2400 clear_adc=2000 blocked_when=high"));
+    strcpy(app_uart_line, "tune beam 2000 2400 high");
+    app_process(2U);
+    TEST_ASSERT_NOT_NULL(strstr(app_uart_output, "tune: OUT_OF_RANGE"));
+    strcpy(app_uart_line, "tune angles 92 55 88");
+    app_process(3U);
+    strcpy(app_uart_line, "tune jam_timeout 4000");
+    app_process(4U);
+    strcpy(app_uart_line, "tune save");
+    app_process(5U);
+    TEST_ASSERT_NOT_NULL(strstr(app_uart_output, "tune save: OK"));
+
+    app_uart_output[0] = '\0';
+    strcpy(app_uart_line, "tune beam 1200 1600 low");
+    app_process(6U);
+    TEST_ASSERT_NOT_NULL(strstr(app_uart_output, "block_adc=1200 clear_adc=1600 blocked_when=low"));
+    app_check_result = STORAGE_NO_SPACE;
+    strcpy(app_uart_line, "tune save");
+    app_process(7U);
+    TEST_ASSERT_NOT_NULL(strstr(app_uart_output, "tune save: NO_SPACE"));
+
+    TEST_ASSERT_TRUE(app_init());
+    TEST_ASSERT_EQUAL_UINT16(88U, app_angle);
+    app_uart_output[0] = '\0';
+    strcpy(app_uart_line, "tune");
+    app_process(1U);
+    TEST_ASSERT_NOT_NULL(strstr(app_uart_output, "jam_timeout_ms=4000"));
+    TEST_ASSERT_NOT_NULL(strstr(app_uart_output, "pass_deg=92 reject_deg=55 idle_deg=88"));
+    TEST_ASSERT_NOT_NULL(strstr(app_uart_output, "block_adc=2400 clear_adc=2000 blocked_when=high"));
+}
+
 static void run_auto_until_failed_defect_write(storage_result_t error)
 {
     app_adc_value = 1200U;
@@ -401,6 +436,7 @@ int main(void)
     RUN_TEST(manual_stop_survives_release_and_restores_preview_light);
     RUN_TEST(fast_stop_measures_motor_cut_before_the_fsm_and_requires_ack);
     RUN_TEST(tuning_applies_to_next_inspection_and_rejects_unsafe_changes);
+    RUN_TEST(beam_tuning_and_saved_motion_settings_survive_reboot);
     RUN_TEST(storage_remount_keeps_fault_latched_until_trigger);
     RUN_TEST(storage_remount_is_bounded_and_skips_full_flash);
     RUN_TEST(storage_worker_serializes_records_remount_and_console_access);

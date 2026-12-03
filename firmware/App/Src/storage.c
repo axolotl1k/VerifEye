@@ -23,6 +23,79 @@ static storage_result_t finish_write(storage_result_t status)
     return status == STORAGE_OK ? closed : status;
 }
 
+#define SETTINGS_MAGIC 0x5645U
+#define SETTINGS_VERSION 1U
+
+typedef struct {
+    uint16_t magic, version;
+    uint16_t block_threshold, clear_threshold, blocked_when_low, allowed_markers;
+    uint16_t pass_angle, reject_angle, neutral_angle;
+    uint16_t gate_hold_ms, motor_settle_ms, motor_release_ms, light_settle_ms;
+    uint16_t jam_timeout_ms, beam_confirm_ms, jam_retry;
+} saved_settings_t;
+
+storage_result_t storage_load_settings(inspection_config_t *config)
+{
+    storage_result_t status = platform_storage_open(STORAGE_SETTINGS_PATH, STORAGE_READ);
+    if (status != STORAGE_OK) { return status; }
+    uint8_t bytes[sizeof(saved_settings_t) + 1U];
+    size_t count;
+    status = platform_storage_read(bytes, sizeof(bytes), &count);
+    const storage_result_t closed = platform_storage_close();
+    if (status != STORAGE_OK) { return status; }
+    if (closed != STORAGE_OK) { return closed; }
+    if (count != sizeof(saved_settings_t)) { return STORAGE_INVALID; }
+
+    saved_settings_t saved;
+    memcpy(&saved, bytes, sizeof(saved));
+    if (saved.magic != SETTINGS_MAGIC || saved.version != SETTINGS_VERSION ||
+        saved.blocked_when_low > 1U || saved.jam_retry > 1U)
+    {
+        return STORAGE_INVALID;
+    }
+
+    config->block_threshold = saved.block_threshold;
+    config->clear_threshold = saved.clear_threshold;
+    config->blocked_when_low = saved.blocked_when_low != 0U;
+    config->allowed_markers = saved.allowed_markers;
+    config->pass_angle = saved.pass_angle;
+    config->reject_angle = saved.reject_angle;
+    config->neutral_angle = saved.neutral_angle;
+    config->gate_hold_ms = saved.gate_hold_ms;
+    config->motor_settle_ms = saved.motor_settle_ms;
+    config->motor_release_ms = saved.motor_release_ms;
+    config->settle_ms = saved.light_settle_ms;
+    config->jam_timeout_ms = saved.jam_timeout_ms;
+    config->beam_confirm_ms = saved.beam_confirm_ms;
+    config->jam_retry_enabled = saved.jam_retry != 0U;
+    return STORAGE_OK;
+}
+
+storage_result_t storage_save_settings(const inspection_config_t *config)
+{
+    const saved_settings_t saved = {
+        .magic = SETTINGS_MAGIC, .version = SETTINGS_VERSION,
+        .block_threshold = config->block_threshold, .clear_threshold = config->clear_threshold,
+        .blocked_when_low = config->blocked_when_low, .allowed_markers = config->allowed_markers,
+        .pass_angle = config->pass_angle, .reject_angle = config->reject_angle,
+        .neutral_angle = config->neutral_angle, .gate_hold_ms = (uint16_t)config->gate_hold_ms,
+        .motor_settle_ms = (uint16_t)config->motor_settle_ms,
+        .motor_release_ms = (uint16_t)config->motor_release_ms, .light_settle_ms = (uint16_t)config->settle_ms,
+        .jam_timeout_ms = (uint16_t)config->jam_timeout_ms, .beam_confirm_ms = (uint16_t)config->beam_confirm_ms,
+        .jam_retry = config->jam_retry_enabled,
+    };
+    storage_result_t status = platform_storage_remove_file(STORAGE_PENDING_SETTINGS_PATH);
+    if (status != STORAGE_OK && status != STORAGE_NOT_FOUND) { return status; }
+    status = platform_storage_open(STORAGE_PENDING_SETTINGS_PATH, STORAGE_CREATE_NEW);
+    if (status != STORAGE_OK) { return status; }
+    status = finish_write(platform_storage_write(&saved, sizeof(saved)));
+    if (status == STORAGE_OK)
+    {
+        status = platform_storage_replace_file(STORAGE_PENDING_SETTINGS_PATH, STORAGE_SETTINGS_PATH);
+    }
+    return status;
+}
+
 static storage_result_t check_directory(const char *path)
 {
     storage_result_t r = platform_storage_dir_open(path);

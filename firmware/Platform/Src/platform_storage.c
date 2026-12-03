@@ -243,7 +243,7 @@ storage_result_t platform_storage_remove_empty_dir(const char *path)
     return remove_entry(path, LFS_TYPE_DIR);
 }
 
-storage_result_t platform_storage_publish_file(const char *pending, const char *destination)
+static storage_result_t publish_file(const char *pending, const char *destination, bool replace)
 {
     storage_result_t status = file_path_change_allowed(pending);
     if (status != STORAGE_OK) { return status; }
@@ -251,12 +251,26 @@ storage_result_t platform_storage_publish_file(const char *pending, const char *
 
     struct lfs_info info;
     int found = lfs_stat(&fs, destination, &info);
-    if (found == 0) { return STORAGE_EXISTS; }
-    if (found != LFS_ERR_NOENT) { return result(found); }
+    if (found == 0)
+    {
+        if (!replace) { return STORAGE_EXISTS; }
+        if (info.type != LFS_TYPE_REG) { return STORAGE_INVALID; }
+    }
+    else if (found != LFS_ERR_NOENT) { return result(found); }
     found = lfs_stat(&fs, pending, &info);
     if (found < 0) { return result(found); }
     if (info.type != LFS_TYPE_REG) { return STORAGE_INVALID; }
     return result(lfs_rename(&fs, pending, destination));
+}
+
+storage_result_t platform_storage_publish_file(const char *pending, const char *destination)
+{
+    return publish_file(pending, destination, false);
+}
+
+storage_result_t platform_storage_replace_file(const char *pending, const char *destination)
+{
+    return publish_file(pending, destination, true);
 }
 
 storage_result_t platform_storage_dir_open(const char *path)
