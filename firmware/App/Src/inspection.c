@@ -257,6 +257,13 @@ bool inspection_motion_config_valid(const inspection_config_t *config)
            config->pass_angle != config->reject_angle;
 }
 
+bool inspection_beam_config_valid(const inspection_config_t *config)
+{
+    return config->block_threshold <= ADC_MAX && config->clear_threshold <= ADC_MAX &&
+           (config->blocked_when_low ? config->block_threshold < config->clear_threshold :
+                                       config->block_threshold > config->clear_threshold);
+}
+
 bool inspection_init(inspection_t *s, const inspection_config_t *config,
                      const inspection_services_t *services, const inspection_io_t *io)
 {
@@ -269,9 +276,7 @@ bool inspection_init(inspection_t *s, const inspection_config_t *config,
         config->score_scale == 0U || config->capture_timeout_ms == 0U || config->capture_timeout_ms > 1000U ||
         config->storage_timeout_ms == 0U || config->storage_timeout_ms > 60000U ||
         !inspection_motion_config_valid(config) ||
-        (config->sensor_calibrated && (config->block_threshold > ADC_MAX || config->clear_threshold > ADC_MAX ||
-         (config->blocked_when_low ? config->block_threshold >= config->clear_threshold :
-                                    config->block_threshold <= config->clear_threshold))))
+        (config->sensor_calibrated && !inspection_beam_config_valid(config)))
     {
         return false;
     }

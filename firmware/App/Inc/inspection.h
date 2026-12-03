@@ -109,6 +109,7 @@ typedef struct {
 } inspection_t;
 
 bool inspection_motion_config_valid(const inspection_config_t *);
+bool inspection_beam_config_valid(const inspection_config_t *);
 bool inspection_init(inspection_t *, const inspection_config_t *,
                      const inspection_services_t *, const inspection_io_t *);
 void inspection_process(inspection_t *, const inspection_input_t *, uint32_t now_ms);

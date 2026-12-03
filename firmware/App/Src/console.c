@@ -417,19 +417,25 @@ static bool parse_number(const char *word, unsigned maximum, unsigned *out)
     return true;
 }
 
+static bool can_edit_settings(void)
+{
+    return !inspection->automatic && inspection->state == INS_IDLE && inspection_quiescent(inspection);
+}
+
 static void command_tune(char *args)
 {
     static const char usage[] =
         "Usage: tune\r\n"
         "       tune <gate_hold|motor_settle|motor_release|light_settle|jam_timeout|beam_confirm> <ms>\r\n"
         "       tune jam_retry <0|1>\r\n"
+        "       tune beam <block_adc> <clear_adc> [high|low]\r\n"
         "       tune angles <pass_deg> <reject_deg> <idle_deg>\r\n";
     const char *setting = take_word(&args);
     inspection_config_t config = inspection->config;
 
     if (*setting != '\0')
     {
-        if (inspection->automatic || inspection->state != INS_IDLE || !inspection_quiescent(inspection))
+        if (!can_edit_settings())
         {
             reply("tune: requires IDLE in MANUAL\r\n");
             return;
@@ -447,6 +453,34 @@ static void command_tune(char *args)
             config.pass_angle = (uint16_t)pass;
             config.reject_angle = (uint16_t)reject;
             config.neutral_angle = (uint16_t)idle;
+        }
+        else if (strcmp(setting, "beam") == 0)
+        {
+            unsigned block, clear;
+            if (!parse_number(take_word(&args), 4095U, &block) ||
+                !parse_number(take_word(&args), 4095U, &clear))
+            {
+                reply(usage);
+                return;
+            }
+            const char *polarity = take_word(&args);
+            if (*args != '\0' || (*polarity != '\0' && strcmp(polarity, "high") != 0 &&
+                                  strcmp(polarity, "low") != 0))
+            {
+                reply(usage);
+                return;
+            }
+            config.block_threshold = (uint16_t)block;
+            config.clear_threshold = (uint16_t)clear;
+            if (*polarity != '\0') { config.blocked_when_low = strcmp(polarity, "low") == 0; }
+            if (!inspection_beam_config_valid(&config))
+            {
+                reply("tune: OUT_OF_RANGE (high: block > clear; low: block < clear)\r\n");
+                return;
+            }
+            inspection->beam_known = false;
+            inspection->blocked = false;
+            inspection->armed = false;
         }
         else
         {
@@ -474,17 +508,20 @@ static void command_tune(char *args)
         inspection->config = config;
     }
 
-    char line[240];
+    char line[320];
     (void)snprintf(line, sizeof(line),
                    "tune: gate_hold_ms=%" PRIu32 " motor_settle_ms=%" PRIu32
                    " motor_release_ms=%" PRIu32 " light_settle_ms=%" PRIu32
                    " jam_timeout_ms=%" PRIu32 "\r\n"
                    "tune: pass_deg=%u reject_deg=%u idle_deg=%u\r\n"
-                   "tune: beam_confirm_ms=%" PRIu32 " jam_retry=%u\r\n",
+                   "tune: beam_confirm_ms=%" PRIu32 " jam_retry=%u\r\n"
+                   "tune: block_adc=%u clear_adc=%u blocked_when=%s\r\n",
                    config.gate_hold_ms, config.motor_settle_ms, config.motor_release_ms,
                    config.settle_ms, config.jam_timeout_ms,
                    (unsigned)config.pass_angle, (unsigned)config.reject_angle,
-                   (unsigned)config.neutral_angle, config.beam_confirm_ms, (unsigned)config.jam_retry_enabled);
+                   (unsigned)config.neutral_angle, config.beam_confirm_ms, (unsigned)config.jam_retry_enabled,
+                   (unsigned)config.block_threshold, (unsigned)config.clear_threshold,
+                   config.blocked_when_low ? "low" : "high");
     reply(line);
 }
 
@@ -814,6 +851,7 @@ static void dispatch(char *line)
               "storage test | gate <angle> | snap | stats [reset] | echo [text] | light <0..100|on|off>\r\n"
               "tune | tune <gate_hold|motor_settle|motor_release|light_settle|jam_timeout|beam_confirm> <ms>\r\n"
               "tune jam_retry <0|1>\r\n"
+               "tune beam <block_adc> <clear_adc> [high|low]\r\n"
               "tune angles <pass_deg> <reject_deg> <idle_deg>\r\n"
               "measure start <S1|S2|S3> | measure stop\r\n");
 #ifdef INSPECTION_SIMULATION
