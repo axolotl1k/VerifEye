@@ -21,6 +21,10 @@ SysTick задає тік FreeRTOS на 1 кГц. `HAL_GetTick()` і тайм-а
 
 `MEASURE MEMORY` показує стек MSP та heap бібліотеки C. Стеки задач і heap FreeRTOS потрібно виміряти окремо під час прогонів ЛР4. [Базова лінія ЛР3](docs/baseline-lab4.md).
 
+## QP/C у ЛР5
+
+`make build-qpc` збирає окрему діагностичну прошивку з QP/C v8.1.6 поверх FreeRTOS V11.2.0. QP/C поширюється за GPL-3.0-or-later або комерційною ліцензією Quantum Leaps. [Команди збірки та спільні події ЛР5](docs/qp-design.md).
+
 ## Консоль LittleFS
 
 Запусти `make monitor PORT=COM3` або відкрий COM-порт FT232RL у PuTTY на 115200 бод, 8N1. У терміналі плати виконай `help` для списку команд.
