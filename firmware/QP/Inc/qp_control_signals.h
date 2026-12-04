@@ -7,6 +7,13 @@ enum {
     QP_ADC_START_SIG = QP_APP_SIG_END,
     QP_ADC_SLOT_SIG,
     QP_ADC_DONE_SIG,
+    QP_SAFETY_START_SIG,
+    QP_BUTTON_EDGE_SIG,
+    QP_MODE_DEBOUNCE_SIG,
+    QP_TRIGGER_DEBOUNCE_SIG,
+    QP_MODE_HOLD_SIG,
+    QP_OPERATOR_SIG,
+    QP_MOTION_ACTIVE_SIG,
     QP_CONTROL_SIG_END
 };
 
@@ -16,5 +23,24 @@ typedef struct {
     uint16_t raw;
     bool ok;
 } qp_adc_done_evt_t;
+
+typedef struct {
+    QEvt super;
+    uint32_t edge_ms, edge_cycles;
+    bool mode, pressed;
+} qp_button_edge_evt_t;
+
+typedef enum { QP_OPERATOR_TRIGGER, QP_OPERATOR_MODE_TOGGLE } qp_operator_action_t;
+
+typedef struct {
+    QEvt super;
+    qp_operator_action_t action;
+    uint32_t edge_ms, edge_cycles;
+} qp_operator_evt_t;
+
+typedef struct {
+    QEvt super;
+    bool active;
+} qp_motion_active_evt_t;
 
 #endif

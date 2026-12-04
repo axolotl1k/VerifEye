@@ -13,6 +13,14 @@ void qp_adc_start(void);
 void qp_board_adc_enable(void);
 bool qp_board_adc_begin(uint32_t generation);
 bool qp_board_adc_end(void);
+
+extern QActive * const qp_safety_ao;
+void qp_safety_start(QActive *controller);
+void qp_safety_button_irq(void);
+void qp_board_enable_buttons(void);
+bool qp_board_button_pressed(bool mode);
+void qp_board_trace_stop(void);
+void qp_board_trace_mode(uint32_t edge_cycles);
 void qp_board_button_irq(void);
 
 #endif

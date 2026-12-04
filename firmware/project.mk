@@ -13,13 +13,23 @@ OWN_C_SOURCES := $(filter-out App/Src/inspection_services.c,$(OWN_C_SOURCES)) Te
 C_DEFS += -DINSPECTION_SIMULATION
 endif
 
-ifeq ($(LAB5_QPC_BRINGUP),1)
+QPC_ENABLED := $(filter 1,$(LAB5_QPC_BRINGUP) $(LAB5_QPC_CONTROL_TEST))
+ifneq ($(QPC_ENABLED),)
+ifneq ($(words $(QPC_ENABLED)),1)
+$(error Select only one QP/C build target)
+endif
 INFERENCE_LIVE ?= 0
 ifneq ($(filter 1,$(INSPECTION_SIMULATION) $(INFERENCE_LIVE) $(INFERENCE_DIAGNOSTIC)),)
 $(error LAB5_QPC_BRINGUP requires inference and inspection simulation to be disabled)
 endif
+ifeq ($(LAB5_QPC_CONTROL_TEST),1)
+override BUILD_DIR := build/lab5-qpc-control-test
+override TARGET := firmware-qpc-control-test
+C_DEFS += -DVERIFEYE_QPC_CONTROL_TEST
+else
 override BUILD_DIR := build/lab5-qpc
 override TARGET := firmware-qpc
+endif
 OWN_C_SOURCES := $(filter-out RTOS/Src/freertos_startup.c RTOS/Src/freertos_console.c RTOS/Src/freertos_storage.c,$(OWN_C_SOURCES)) \
                  $(wildcard QP/Src/*.c)
 C_DEFS += -DVERIFEYE_QPC_BRINGUP
@@ -39,7 +49,7 @@ C_DEFS += -DLFS_NO_MALLOC -DLFS_NO_DEBUG -DLFS_NO_WARN -DLFS_NO_ERROR
 FREERTOS_DIR := Middlewares/FreeRTOS
 FREERTOS_PORT := $(FREERTOS_DIR)/portable/GCC/ARM_CM7/r0p1
 C_SOURCES += $(wildcard $(FREERTOS_DIR)/*.c) $(FREERTOS_PORT)/port.c
-ifneq ($(LAB5_QPC_BRINGUP),1)
+ifeq ($(QPC_ENABLED),)
 C_SOURCES += $(FREERTOS_DIR)/portable/MemMang/heap_4.c
 endif
 C_INCLUDES += -IRTOS/Inc -I$(FREERTOS_DIR)/include -I$(FREERTOS_PORT)

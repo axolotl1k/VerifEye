@@ -17,6 +17,9 @@ typedef union {
     qp_frame_consumed_evt_t frame_consumed;
     qp_adc_sample_evt_t adc_sample;
     qp_adc_done_evt_t adc_done;
+    qp_button_edge_evt_t button_edge;
+    qp_operator_evt_t operator_action;
+    qp_motion_active_evt_t motion;
     qp_motor_request_evt_t motor_request;
     qp_motor_state_evt_t motor_state;
 } qp_foundation_event_t;
