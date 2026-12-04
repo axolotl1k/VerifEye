@@ -4,12 +4,12 @@
 #include "qsafe.h"
 #include "platform_perf.h"
 #include "qp_diagnostics.h"
-#include "qp_events.h"
+#include "qp_control_signals.h"
 
 _Static_assert(QP_VERSION == 816U, "VerifEye Lab 5 requires QP/C 8.1.6");
 _Static_assert(configMAX_PRIORITIES > QF_MAX_ACTIVE, "FreeRTOS needs a slot for IDLE");
 
-enum { BRINGUP_START_SIG = QP_APP_SIG_END, BRINGUP_TICK_SIG, BRINGUP_MODE_EDGE_SIG };
+enum { BRINGUP_START_SIG = QP_CONTROL_SIG_END, BRINGUP_TICK_SIG, BRINGUP_MODE_EDGE_SIG };
 enum { BRINGUP_PRIORITY = 1U, BRINGUP_QUEUE_LENGTH = 8U, BRINGUP_STACK_WORDS = 512U };
 
 typedef struct {
@@ -76,6 +76,20 @@ static QState bringup_initial(bringup_t * const me, const QEvt * const event)
     return Q_TRAN(&bringup_waiting);
 }
 
+uint32_t qp_board_ticks(uint32_t milliseconds)
+{
+    const uint32_t ticks = (uint32_t)(((uint64_t)milliseconds * configTICK_RATE_HZ + 999U) / 1000U);
+    return ticks == 0U ? 1U : ticks;
+}
+
+void qp_board_start_ao(QActive *ao, const char *name, uint8_t priority, QEvtPtr *queue,
+                       uint_fast16_t capacity, StackType_t *stack, uint_fast16_t stack_bytes)
+{
+    QActive_setAttr(ao, TASK_NAME_ATTR, name);
+    QActive_start(ao, QF_prioSpec(priority, 0U), queue, capacity, stack, stack_bytes, NULL);
+    qp_diag_register(ao, name, (uint16_t)capacity);
+}
+
 void qp_board_start(void)
 {
     QF_init();
@@ -83,11 +97,9 @@ void qp_board_start(void)
     qp_diag_init_pool();
     QActive_ctor(&bringup.super, Q_STATE_CAST(&bringup_initial));
     QTimeEvt_ctorX(&bringup.startup_tick, &bringup.super, BRINGUP_TICK_SIG, 0U);
-    QActive_setAttr(&bringup.super, TASK_NAME_ATTR, "QPBringup");
-    QActive_start(&bringup.super, QF_prioSpec(BRINGUP_PRIORITY, 0U),
-                  bringup_queue, Q_DIM(bringup_queue), bringup_stack,
-                  sizeof(bringup_stack), NULL);
-    qp_diag_register(&bringup.super, "QPBringup", BRINGUP_QUEUE_LENGTH);
+    qp_board_start_ao(&bringup.super, "QPBringup", BRINGUP_PRIORITY, bringup_queue,
+                      Q_DIM(bringup_queue), bringup_stack, sizeof(bringup_stack));
+    qp_adc_start();
     QACTIVE_POST(&bringup.super, Q_NEW(QEvt, BRINGUP_START_SIG), NULL);
     (void)QF_run();
     Q_onError("qp_board", 1);
