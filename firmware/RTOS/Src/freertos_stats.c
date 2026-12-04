@@ -123,9 +123,15 @@ bool platform_rtos_snapshot(platform_rtos_stats_t *stats)
     stats->clock_hz = hz;
     stats->tick_hz = configTICK_RATE_HZ;
     stats->count = count;
+#if configSUPPORT_DYNAMIC_ALLOCATION
     stats->heap_reserved = configTOTAL_HEAP_SIZE;
     stats->heap_free = xPortGetFreeHeapSize();
     stats->heap_min_free = xPortGetMinimumEverFreeHeapSize();
+#else
+    stats->heap_reserved = 0U;
+    stats->heap_free = 0U;
+    stats->heap_min_free = 0U;
+#endif
     for (UBaseType_t i = 0U; i < count; ++i)
     {
         stats->tasks[i] = (platform_rtos_task_t){

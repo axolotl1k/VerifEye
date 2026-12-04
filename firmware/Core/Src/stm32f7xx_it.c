@@ -22,7 +22,11 @@
 #include "stm32f7xx_it.h"
 /* Private includes ----------------------------------------------------------*/
 /* USER CODE BEGIN Includes */
+#ifdef VERIFEYE_QPC_BRINGUP
+#include "qp_board.h"
+#else
 #include "freertos_startup.h"
+#endif
 #include "platform_camera.h"
 /* USER CODE END Includes */
 
@@ -228,10 +232,16 @@ void USART2_IRQHandler(void)
 void EXTI15_10_IRQHandler(void)
 {
   /* USER CODE BEGIN EXTI15_10_IRQn 0 */
+#ifdef VERIFEYE_QPC_BRINGUP
+  qp_board_button_irq();
+#else
   freertos_mark_button_irq_entry();
+#endif
   /* USER CODE END EXTI15_10_IRQn 0 */
+#ifndef VERIFEYE_QPC_BRINGUP
   HAL_GPIO_EXTI_IRQHandler(BTN_TRIG_Pin);
   HAL_GPIO_EXTI_IRQHandler(BTN_MODE_Pin);
+#endif
   /* USER CODE BEGIN EXTI15_10_IRQn 1 */
 
   /* USER CODE END EXTI15_10_IRQn 1 */

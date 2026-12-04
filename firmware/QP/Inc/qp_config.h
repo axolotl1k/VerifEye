@@ -1,0 +1,9 @@
+#ifndef VERIFEYE_QP_CONFIG_H
+#define VERIFEYE_QP_CONFIG_H
+
+#define QP_API_VERSION 9999
+#define QF_MAX_ACTIVE 6U
+#define QF_MAX_EPOOL 3U
+#define QF_MAX_TICK_RATE 1U
+
+#endif

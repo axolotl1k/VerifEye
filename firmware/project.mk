@@ -13,14 +13,35 @@ OWN_C_SOURCES := $(filter-out App/Src/inspection_services.c,$(OWN_C_SOURCES)) Te
 C_DEFS += -DINSPECTION_SIMULATION
 endif
 
+ifeq ($(LAB5_QPC_BRINGUP),1)
+INFERENCE_LIVE ?= 0
+ifneq ($(filter 1,$(INSPECTION_SIMULATION) $(INFERENCE_LIVE) $(INFERENCE_DIAGNOSTIC)),)
+$(error LAB5_QPC_BRINGUP requires inference and inspection simulation to be disabled)
+endif
+override BUILD_DIR := build/lab5-qpc
+override TARGET := firmware-qpc
+OWN_C_SOURCES := $(filter-out RTOS/Src/freertos_startup.c RTOS/Src/freertos_console.c RTOS/Src/freertos_storage.c,$(OWN_C_SOURCES)) \
+                 $(wildcard QP/Src/*.c)
+C_DEFS += -DVERIFEYE_QPC_BRINGUP
+QPC_DIR := Middlewares/qpc
+ifeq ($(wildcard $(QPC_DIR)/ports/freertos/qf_port.c),)
+$(error QP/C is missing. Run git submodule update --init firmware/Middlewares/qpc from the repository root)
+endif
+QPC_QF_SOURCES := qep_hsm.c qep_msm.c qf_act.c qf_defer.c qf_dyn.c qf_mem.c qf_ps.c qf_qact.c qf_qeq.c qf_qmact.c qf_time.c
+C_SOURCES += $(addprefix $(QPC_DIR)/src/qf/,$(QPC_QF_SOURCES)) $(QPC_DIR)/ports/freertos/qf_port.c
+C_INCLUDES += -IQP/Inc -I$(QPC_DIR)/ports/freertos -I$(QPC_DIR)/include
+endif
+
 C_SOURCES += $(OWN_C_SOURCES)
 C_SOURCES += ThirdParty/littlefs/lfs.c ThirdParty/littlefs/lfs_util.c
 C_DEFS += -DLFS_NO_MALLOC -DLFS_NO_DEBUG -DLFS_NO_WARN -DLFS_NO_ERROR
 
 FREERTOS_DIR := Middlewares/FreeRTOS
 FREERTOS_PORT := $(FREERTOS_DIR)/portable/GCC/ARM_CM7/r0p1
-C_SOURCES += $(wildcard $(FREERTOS_DIR)/*.c) $(FREERTOS_PORT)/port.c \
-             $(FREERTOS_DIR)/portable/MemMang/heap_4.c
+C_SOURCES += $(wildcard $(FREERTOS_DIR)/*.c) $(FREERTOS_PORT)/port.c
+ifneq ($(LAB5_QPC_BRINGUP),1)
+C_SOURCES += $(FREERTOS_DIR)/portable/MemMang/heap_4.c
+endif
 C_INCLUDES += -IRTOS/Inc -I$(FREERTOS_DIR)/include -I$(FREERTOS_PORT)
 
 C_INCLUDES += \

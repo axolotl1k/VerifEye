@@ -31,7 +31,11 @@
 /* USER CODE BEGIN Includes */
 
 #include "app.h"
+#ifdef VERIFEYE_QPC_BRINGUP
+#include "qp_board.h"
+#else
 #include "freertos_startup.h"
+#endif
 #include "platform_perf.h"
 #include "platform_uart.h"
 #include <stdio.h>
@@ -120,6 +124,9 @@ int main(void)
   MX_TIM4_Init();
   /* USER CODE BEGIN 2 */
 
+#ifdef VERIFEYE_QPC_BRINGUP
+    qp_board_start();
+#else
     if (!app_init())
     {
         Error_Handler();
@@ -127,6 +134,7 @@ int main(void)
 
     fflush(stdout);
     freertos_start();
+#endif
     Error_Handler();
 
   /* USER CODE END 2 */

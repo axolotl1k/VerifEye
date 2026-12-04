@@ -17,7 +17,7 @@ else
     MONITOR   ?= picocom -b $(BAUD) --imap lfcrlf $(PORT)
 endif
 
-.PHONY: all build build-sim flash monitor clean help
+.PHONY: all build build-sim build-qpc flash monitor clean help
 
 all: build
 
@@ -30,6 +30,11 @@ build-sim:
 	docker run --rm -v $(CURDIR):/workspace -w /workspace \
 	   $(USER_FLAG) $(IMAGE) \
 	   make -C firmware all INSPECTION_SIMULATION=1 INFERENCE_LIVE=0
+
+build-qpc:
+	docker run --rm -v $(CURDIR):/workspace -w /workspace \
+	   $(USER_FLAG) $(IMAGE) \
+	   make -C firmware all LAB5_QPC_BRINGUP=1 INFERENCE_LIVE=0
 
 flash:
 	$(ST_FLASH) --reset write $(BIN) 0x08000000
