@@ -30,6 +30,11 @@ void qp_board_camera_irq(void);
 void qp_board_camera_boot(bool sensor_ready, bool inference_ready, uint32_t sensor_error);
 bool qp_board_sccb_start(const ov5640_config_step_t *setting, uint32_t generation);
 void qp_board_sccb_abort(void);
+
+extern QActive * const qp_controller_ao;
+void qp_controller_start(QActive *console, QActive *storage);
+void qp_board_control_fault(void);
+
 void qp_board_button_irq(void);
 
 #endif

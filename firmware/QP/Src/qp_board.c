@@ -102,8 +102,9 @@ void qp_board_start(void)
     QActive_psInit(subscribers, Q_DIM(subscribers));
     qp_diag_init_pool();
 #ifdef VERIFEYE_QPC_CONTROL_TEST
-    qp_safety_start(NULL);
-    qp_camera_start(NULL);
+    qp_controller_start(NULL, NULL);
+    qp_safety_start(qp_controller_ao);
+    qp_camera_start(qp_controller_ao);
 #else
     QActive_ctor(&bringup.super, Q_STATE_CAST(&bringup_initial));
     QTimeEvt_ctorX(&bringup.startup_tick, &bringup.super, BRINGUP_TICK_SIG, 0U);
@@ -114,6 +115,11 @@ void qp_board_start(void)
     qp_adc_start();
     (void)QF_run();
     Q_onError("qp_board", 1);
+}
+
+void qp_board_control_fault(void)
+{
+    Q_onError("controller_hw", 1);
 }
 
 void QF_onStartup(void)

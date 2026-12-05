@@ -39,7 +39,7 @@ endif
 OWN_C_SOURCES := $(filter-out RTOS/Src/freertos_startup.c RTOS/Src/freertos_console.c RTOS/Src/freertos_storage.c,$(OWN_C_SOURCES)) \
                  $(wildcard QP/Src/*.c)
 ifeq ($(LAB5_QPC_BRINGUP),1)
-OWN_C_SOURCES := $(filter-out QP/Src/qp_camera.c QP/Src/qp_camera_bsp.c,$(OWN_C_SOURCES))
+OWN_C_SOURCES := $(filter-out QP/Src/qp_camera.c QP/Src/qp_camera_bsp.c QP/Src/qp_controller.c,$(OWN_C_SOURCES))
 endif
 C_DEFS += -DVERIFEYE_QPC_BRINGUP
 QPC_DIR := Middlewares/qpc
