@@ -32,6 +32,7 @@ storage_result_t platform_storage_probe_erased(uint32_t *cursor, bool *erased);
 storage_result_t platform_storage_mkdir(const char *path);
 storage_result_t platform_storage_open(const char *path, storage_open_mode_t mode);
 storage_result_t platform_storage_read(void *buffer, size_t capacity, size_t *read_count);
+storage_result_t platform_storage_seek_read(uint32_t offset);
 storage_result_t platform_storage_write(const void *buffer, size_t size);
 storage_result_t platform_storage_sync(void);
 storage_result_t platform_storage_close(void);
@@ -41,6 +42,7 @@ storage_result_t platform_storage_publish_file(const char *pending, const char *
 storage_result_t platform_storage_replace_file(const char *pending, const char *destination);
 storage_result_t platform_storage_dir_open(const char *path);
 storage_result_t platform_storage_dir_next(storage_entry_t *, bool *end);
+storage_result_t platform_storage_dir_seek(uint32_t offset);
 storage_result_t platform_storage_dir_close(void);
 
 #endif

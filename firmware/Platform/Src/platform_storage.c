@@ -186,6 +186,14 @@ storage_result_t platform_storage_read(void *buffer, size_t cap, size_t *count)
     return STORAGE_OK;
 }
 
+storage_result_t platform_storage_seek_read(uint32_t offset)
+{
+    if (!file_open || writable || offset > LFS_FILE_MAX) { return STORAGE_INVALID; }
+    const lfs_soff_t position = lfs_file_seek(&fs, &file, (lfs_soff_t)offset, LFS_SEEK_SET);
+    return position < 0 ? result((int)position) :
+           (uint32_t)position == offset ? STORAGE_OK : STORAGE_INVALID;
+}
+
 storage_result_t platform_storage_write(const void *buffer, size_t size)
 {
     if (!file_open) { return STORAGE_NOT_MOUNTED; }
@@ -298,6 +306,12 @@ storage_result_t platform_storage_dir_next(storage_entry_t *out, bool *end)
         out->directory = info.type == LFS_TYPE_DIR;
     }
     return STORAGE_OK;
+}
+
+storage_result_t platform_storage_dir_seek(uint32_t offset)
+{
+    if (!dir_open) { return STORAGE_INVALID; }
+    return result(lfs_dir_seek(&fs, &dir, offset));
 }
 
 storage_result_t platform_storage_dir_close(void)

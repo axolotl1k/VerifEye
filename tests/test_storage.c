@@ -413,6 +413,51 @@ static void test_littlefs_console_mutations(void)
     stopped();
 }
 
+static void test_incremental_defect_and_stream_cursors(void)
+{
+    formatted();
+    CHECK(platform_storage_mkdir("/defects") == STORAGE_OK);
+    for (size_t i = 0U; i < 560U; ++i) { data[i] = (uint8_t)i; }
+    storage_rgb565_frame_t frame = {
+        .pixels = data, .bytes = 560U, .sequence = 9U, .captured_ms = 14U,
+        .width = 10U, .height = 20U, .stride = 28U,
+    };
+    storage_defect_write_t job = {0};
+    CHECK(storage_defect_begin(&job, &frame) == STORAGE_OK);
+    CHECK(storage_defect_step(&job) == STORAGE_BUSY && job.offset == STORAGE_CHUNK_BYTES);
+    storage_defect_cancel(&job);
+    CHECK(!job.open);
+    CHECK(platform_storage_open("/defects/.pending", STORAGE_READ) == STORAGE_NOT_FOUND);
+    const char path[] = "/defects/00000009-0000000e.rgb565";
+    CHECK(platform_storage_open(path, STORAGE_READ) == STORAGE_NOT_FOUND);
+
+    CHECK(storage_defect_begin(&job, &frame) == STORAGE_OK);
+    for (unsigned i = 0U; i < 3U; ++i) { CHECK(storage_defect_step(&job) == STORAGE_BUSY); }
+    CHECK(storage_defect_step(&job) == STORAGE_OK && !job.open);
+
+    const char header[] = "VERIFEYE_RGB565_LE,1,9,14,10,20,28,560\n";
+    uint8_t bytes[32];
+    size_t count = 0U;
+    CHECK(platform_storage_open(path, STORAGE_READ) == STORAGE_OK);
+    CHECK(platform_storage_seek_read(sizeof(header) - 1U + 250U) == STORAGE_OK);
+    CHECK(platform_storage_read(bytes, sizeof(bytes), &count) == STORAGE_OK);
+    CHECK(count == sizeof(bytes) && memcmp(bytes, data + 250U, count) == 0);
+    CHECK(platform_storage_close() == STORAGE_OK);
+
+    storage_entry_t entry;
+    bool end = false;
+    CHECK(platform_storage_dir_open("/defects") == STORAGE_OK);
+    CHECK(platform_storage_dir_seek(2U) == STORAGE_OK);
+    CHECK(platform_storage_dir_next(&entry, &end) == STORAGE_OK && !end);
+    CHECK(strcmp(entry.name, "00000009-0000000e.rgb565") == 0);
+    CHECK(platform_storage_dir_close() == STORAGE_OK);
+    CHECK(platform_storage_dir_open("/defects") == STORAGE_OK);
+    CHECK(platform_storage_dir_seek(3U) == STORAGE_OK);
+    CHECK(platform_storage_dir_next(&entry, &end) == STORAGE_OK && end);
+    CHECK(platform_storage_dir_close() == STORAGE_OK);
+    stopped();
+}
+
 static void test_recovery_remount_preserves_files_and_never_provisions(void)
 {
     blank();
@@ -480,8 +525,9 @@ int main(void)
     test_storage_startup_policy();
     test_inspection_records_and_frames();
     test_littlefs_console_mutations();
+    test_incremental_defect_and_stream_cursors();
     test_recovery_remount_preserves_files_and_never_provisions();
     test_settings_replace_survives_power_loss();
-    puts("PASS: 11 storage test groups using real LittleFS and test-only SPI NOR");
+    puts("PASS: 12 storage test groups using real LittleFS and test-only SPI NOR");
     return 0;
 }

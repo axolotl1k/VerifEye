@@ -57,6 +57,16 @@ typedef struct {
     uint16_t stride;
 } storage_rgb565_frame_t;
 
+typedef struct {
+    storage_rgb565_frame_t frame;
+    size_t offset;
+    char path[STORAGE_PATH_CAPACITY];
+    bool open;
+} storage_defect_write_t;
+
+storage_result_t storage_defect_begin(storage_defect_write_t *job, const storage_rgb565_frame_t *frame);
+storage_result_t storage_defect_step(storage_defect_write_t *job);
+void storage_defect_cancel(storage_defect_write_t *job);
 storage_result_t storage_save_defect(const storage_rgb565_frame_t *frame);
 
 #endif

@@ -6,6 +6,10 @@
 #include "qp_diagnostics.h"
 #include "qp_events.h"
 
+#ifdef VERIFEYE_QPC_IO_TEST
+void qp_io_test_start(void);
+#endif
+
 _Static_assert(QP_VERSION == 816U, "VerifEye Lab 5 requires QP/C 8.1.6");
 _Static_assert(configMAX_PRIORITIES > QF_MAX_ACTIVE, "FreeRTOS needs a slot for IDLE");
 
@@ -17,11 +21,13 @@ typedef struct {
     QTimeEvt startup_tick;
 } bringup_t;
 
+static QSubscrList subscribers[QP_MAX_PUB_SIG];
+#ifndef VERIFEYE_QPC_IO_TEST
 static bringup_t bringup;
 static QEvtPtr bringup_queue[BRINGUP_QUEUE_LENGTH];
-static QSubscrList subscribers[QP_MAX_PUB_SIG];
 static StackType_t bringup_stack[BRINGUP_STACK_WORDS];
 static const QEvt mode_edge = QEVT_INITIALIZER(BRINGUP_MODE_EDGE_SIG);
+#endif
 
 static bool uart3_wait(uint32_t flag)
 {
@@ -42,6 +48,7 @@ static void uart3_write(const char *text)
     }
 }
 
+#ifndef VERIFEYE_QPC_IO_TEST
 static QState bringup_ready(bringup_t * const me, const QEvt * const event)
 {
     switch (event->sig) {
@@ -75,12 +82,16 @@ static QState bringup_initial(bringup_t * const me, const QEvt * const event)
     (void)event;
     return Q_TRAN(&bringup_waiting);
 }
+#endif
 
 void qp_board_start(void)
 {
     QF_init();
     QActive_psInit(subscribers, Q_DIM(subscribers));
     qp_diag_init_pool();
+#ifdef VERIFEYE_QPC_IO_TEST
+    qp_io_test_start();
+#else
     QActive_ctor(&bringup.super, Q_STATE_CAST(&bringup_initial));
     QTimeEvt_ctorX(&bringup.startup_tick, &bringup.super, BRINGUP_TICK_SIG, 0U);
     QActive_setAttr(&bringup.super, TASK_NAME_ATTR, "QPBringup");
@@ -89,6 +100,7 @@ void qp_board_start(void)
                   sizeof(bringup_stack), NULL);
     qp_diag_register(&bringup.super, "QPBringup", BRINGUP_QUEUE_LENGTH);
     QACTIVE_POST(&bringup.super, Q_NEW(QEvt, BRINGUP_START_SIG), NULL);
+#endif
     (void)QF_run();
     Q_onError("qp_board", 1);
 }
@@ -96,7 +108,11 @@ void qp_board_start(void)
 void QF_onStartup(void)
 {
     HAL_NVIC_SetPriority(BTN_MODE_EXTI_IRQn, configLIBRARY_MAX_SYSCALL_INTERRUPT_PRIORITY, 0U);
+#ifdef VERIFEYE_QPC_IO_TEST
+    uart3_write("QP IO TEST (CLI and LittleFS; no inspection)\r\n");
+#else
     uart3_write("QP BRINGUP " QP_VERSION_STR " FreeRTOS " tskKERNEL_VERSION_NUMBER "\r\n");
+#endif
 }
 
 void QF_onCleanup(void)
@@ -107,6 +123,9 @@ void QF_onCleanup(void)
 
 void qp_board_button_irq(void)
 {
+#ifdef VERIFEYE_QPC_IO_TEST
+    __HAL_GPIO_EXTI_CLEAR_IT(BTN_MODE_Pin | BTN_TRIG_Pin);
+#else
     BaseType_t woken = pdFALSE;
     if (__HAL_GPIO_EXTI_GET_IT(BTN_MODE_Pin) != 0U) {
         __HAL_GPIO_EXTI_CLEAR_IT(BTN_MODE_Pin);
@@ -116,6 +135,7 @@ void qp_board_button_irq(void)
     }
     __HAL_GPIO_EXTI_CLEAR_IT(BTN_TRIG_Pin);
     portYIELD_FROM_ISR(woken);
+#endif
 }
 
 void vApplicationTickHook(void)

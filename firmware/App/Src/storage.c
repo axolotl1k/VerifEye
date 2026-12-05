@@ -220,20 +220,19 @@ storage_result_t storage_append_sort(const storage_sort_record_t *record)
     return finish_write(platform_storage_write(line, (size_t)length));
 }
 
-storage_result_t storage_save_defect(const storage_rgb565_frame_t *frame)
+storage_result_t storage_defect_begin(storage_defect_write_t *job, const storage_rgb565_frame_t *frame)
 {
-    if (frame == NULL || frame->pixels == NULL || frame->width == 0U ||
+    if (job == NULL || job->open || frame == NULL || frame->pixels == NULL || frame->width == 0U ||
         frame->height == 0U || frame->stride < 2U * frame->width ||
         frame->bytes != (size_t)frame->stride * frame->height ||
         frame->bytes > DEFECT_MAX_BYTES) {
         return STORAGE_INVALID;
     }
 
-    char destination[STORAGE_PATH_CAPACITY];
-    int length = snprintf(destination, sizeof(destination),
+    int length = snprintf(job->path, sizeof(job->path),
                           DEFECT_FILE_PREFIX "%08" PRIx32 "-%08" PRIx32 ".rgb565",
                           frame->sequence, frame->captured_ms);
-    if (length <= 0 || (size_t)length >= sizeof(destination)) { return STORAGE_INVALID; }
+    if (length <= 0 || (size_t)length >= sizeof(job->path)) { return STORAGE_INVALID; }
 
     char header[96];
     length = snprintf(header, sizeof(header),
@@ -247,16 +246,30 @@ storage_result_t storage_save_defect(const storage_rgb565_frame_t *frame)
     status = platform_storage_open(STORAGE_PENDING_DEFECT_PATH, STORAGE_CREATE_NEW);
     if (status != STORAGE_OK) { return status; }
 
+    job->frame = *frame;
+    job->offset = 0U;
+    job->open = true;
     status = platform_storage_write(header, (size_t)length);
-    for (size_t offset = 0; status == STORAGE_OK && offset < frame->bytes;) {
-        size_t chunk = frame->bytes - offset;
-        if (chunk > STORAGE_CHUNK_BYTES) { chunk = STORAGE_CHUNK_BYTES; }
-        status = platform_storage_write(frame->pixels + offset, chunk);
-        offset += chunk;
+    if (status != STORAGE_OK) { storage_defect_cancel(job); }
+    return status;
+}
+
+storage_result_t storage_defect_step(storage_defect_write_t *job)
+{
+    if (job == NULL || !job->open) { return STORAGE_INVALID; }
+    if (job->offset < job->frame.bytes) {
+        size_t count = job->frame.bytes - job->offset;
+        if (count > STORAGE_CHUNK_BYTES) { count = STORAGE_CHUNK_BYTES; }
+        const storage_result_t status = platform_storage_write(job->frame.pixels + job->offset, count);
+        if (status != STORAGE_OK) { storage_defect_cancel(job); return status; }
+        job->offset += count;
+        return STORAGE_BUSY;
     }
-    status = finish_write(status);
+
+    storage_result_t status = finish_write(STORAGE_OK);
+    job->open = false;
     if (status == STORAGE_OK) {
-        status = platform_storage_publish_file(STORAGE_PENDING_DEFECT_PATH, destination);
+        status = platform_storage_publish_file(STORAGE_PENDING_DEFECT_PATH, job->path);
     }
     if (status != STORAGE_OK) {
         (void)platform_storage_remove_file(STORAGE_PENDING_DEFECT_PATH);
@@ -264,6 +277,22 @@ storage_result_t storage_save_defect(const storage_rgb565_frame_t *frame)
     return status;
 }
 
+void storage_defect_cancel(storage_defect_write_t *job)
+{
+    if (job == NULL || !job->open) { return; }
+    (void)platform_storage_close();
+    job->open = false;
+    (void)platform_storage_remove_file(STORAGE_PENDING_DEFECT_PATH);
+}
+
+storage_result_t storage_save_defect(const storage_rgb565_frame_t *frame)
+{
+    storage_defect_write_t job = {0};
+    storage_result_t status = storage_defect_begin(&job, frame);
+    if (status != STORAGE_OK) { return status; }
+    do { status = storage_defect_step(&job); } while (status == STORAGE_BUSY);
+    return status;
+}
 const char *storage_result_text(storage_result_t r)
 {
     switch (r) {

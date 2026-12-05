@@ -22,6 +22,12 @@ override BUILD_DIR := build/lab5-qpc
 override TARGET := firmware-qpc
 OWN_C_SOURCES := $(filter-out RTOS/Src/freertos_startup.c RTOS/Src/freertos_console.c RTOS/Src/freertos_storage.c,$(OWN_C_SOURCES)) \
                  $(wildcard QP/Src/*.c)
+ifeq ($(LAB5_QPC_IO_TEST),1)
+override BUILD_DIR := build/lab5-qpc-io-test
+override TARGET := firmware-qpc-io-test
+OWN_C_SOURCES += TestSupport/qp_io_test.c
+C_DEFS += -DVERIFEYE_QPC_IO_TEST
+endif
 C_DEFS += -DVERIFEYE_QPC_BRINGUP
 QPC_DIR := Middlewares/qpc
 ifeq ($(wildcard $(QPC_DIR)/ports/freertos/qf_port.c),)
