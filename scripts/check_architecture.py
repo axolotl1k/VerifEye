@@ -9,6 +9,10 @@ FIRMWARE = ROOT / "firmware"
 INCLUDE = re.compile(r'^\s*#\s*include\s*[<"]([^">]+)[">]', re.MULTILINE)
 COMMENTS = re.compile(r'/\*.*?\*/|//[^\n]*', re.DOTALL)
 HAL_ACCESS = re.compile(r'\b(?:HAL_\w+|__HAL_\w+)\b')
+QP_BLOCKING = re.compile(
+    r'\b(?:[vxu]x?Task\w*|ulTask\w*|xQueue\w*|xSemaphore\w*|'
+    r'xEventGroup\w*|vPort\w*|HAL_Delay|HAL_\w+_PollFor\w*)\s*\('
+)
 HEADERS = {}
 FB_INCLUDE = FIRMWARE / "AI/vendor/flatbuffers/include"
 for header in FIRMWARE.rglob("*.h"):
@@ -67,11 +71,21 @@ def main():
                 line = text.count("\n", 0, match.start()) + 1
                 errors.append(f"{path.relative_to(ROOT)}:{line}: direct HAL access {match.group(0)}")
             errors.extend(check_includes(path, layer, set(), str(path.relative_to(ROOT))))
+    qp_files = sorted((FIRMWARE / "QP" / "Src").glob("*.c"))
+    for path in qp_files:
+        if path.name == "qp_board.c" or path.name.endswith("_bsp.c"):
+            continue
+        code = source(path)
+        for match in QP_BLOCKING.finditer(code):
+            line = code.count("\n", 0, match.start()) + 1
+            errors.append(f"{path.relative_to(ROOT)}:{line}: direct RTOS or blocking HAL call")
     if errors:
         print("Architecture check FAILED:")
         print("\n".join(sorted(set(errors))))
         return 1
     print(f"Architecture check PASS: {count} App/Devices files; no forbidden dependencies")
+    if qp_files:
+        print("QP active-object source check PASS")
     return 0
 
 

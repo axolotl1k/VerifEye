@@ -25,7 +25,7 @@ static struct {
     platform_uart_stats_t initial_uart;
     uint64_t task_cycles;
     uint32_t hz, start_ms, start_cycles, last_loop, last_adc, last_adc_ms, adc_missed;
-    char scenario;
+    atomic_char scenario;
     atomic_bool running;
     bool adc_seen;
 } run;
@@ -130,11 +130,15 @@ bool measurements_start(char scenario)
 void measurements_record(measurement_t metric, uint32_t value)
 {
     if (!run.running) { return; }
-    samples_t *stats = &run.stats[metric];
-    if (stats->count == 0U || value < stats->min) { stats->min = value; }
-    if (value > stats->max) { stats->max = value; }
-    stats->sum += value;
-    ++stats->count;
+    const uint32_t key = platform_perf_lock();
+    if (run.running) {
+        samples_t *stats = &run.stats[metric];
+        if (stats->count == 0U || value < stats->min) { stats->min = value; }
+        if (value > stats->max) { stats->max = value; }
+        stats->sum += value;
+        ++stats->count;
+    }
+    platform_perf_unlock(key);
 }
 
 void measurements_flash_write(uint32_t started_ms, uint32_t started_cycles, uint32_t elapsed_cycles)
@@ -181,11 +185,17 @@ uint32_t measurements_loop_start(uint32_t now_ms)
 
 uint32_t measurements_task_end(measurement_t task, uint32_t started)
 {
-    if (!run.running) { return 0U; }
+    if (started == 0U) { return 0U; }
+    const uint32_t key = platform_perf_lock();
+    if (!run.running) {
+        platform_perf_unlock(key);
+        return 0U;
+    }
     const uint32_t now = platform_perf_cycles();
     const uint32_t elapsed = now - started;
     measurements_record(task, elapsed);
     run.task_cycles += elapsed;
+    platform_perf_unlock(key);
     return now;
 }
 
@@ -212,7 +222,7 @@ uint32_t measurements_adc_end(uint32_t started)
 {
     const uint32_t now = platform_perf_cycles();
     /* The app sections already include any time spent preempted by ADC. */
-    measurements_record(MEASURE_ADC, now - started);
+    if (started != 0U) { measurements_record(MEASURE_ADC, now - started); }
     return now;
 }
 
@@ -257,17 +267,22 @@ static uint32_t to_us(unsigned metric, uint32_t value)
 
 bool measurements_stop(void)
 {
-    if (!run.running) { return false; }
+    const uint32_t key = platform_perf_lock();
+    if (!run.running) {
+        platform_perf_unlock(key);
+        return false;
+    }
     const uint32_t elapsed_ms = platform_perf_ms() - run.start_ms;
     const uint64_t cycles = run.stats[MEASURE_LOOP].sum + (platform_perf_cycles() - run.last_loop);
+    const char scenario = run.scenario;
     run.running = false;
+    run.scenario = '\0';
+    platform_perf_unlock(key);
     platform_rtos_stats_t rtos_at_stop;
     platform_rtos_overhead_t overhead;
     const bool rtos_measured = rtos_at_start.count != 0U;
     if (rtos_measured) { platform_rtos_measure_end(&overhead); }
     const bool rtos_ready = rtos_measured && platform_rtos_snapshot(&rtos_at_stop);
-    const char scenario = run.scenario;
-    run.scenario = '\0';
     const platform_perf_memory_t memory = platform_perf_memory();
     const platform_uart_stats_t uart = platform_uart_get_stats();
     const uint32_t task_permille = cycles != 0U ? (uint32_t)(run.task_cycles * 1000U / cycles) : 0U;
