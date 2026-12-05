@@ -18,20 +18,29 @@ ifneq ($(QPC_ENABLED),)
 ifneq ($(words $(QPC_ENABLED)),1)
 $(error Select only one QP/C build target)
 endif
-INFERENCE_LIVE ?= 0
-ifneq ($(filter 1,$(INSPECTION_SIMULATION) $(INFERENCE_LIVE) $(INFERENCE_DIAGNOSTIC)),)
-$(error LAB5_QPC_BRINGUP requires inference and inspection simulation to be disabled)
+INFERENCE_LIVE ?= $(if $(filter 1,$(LAB5_QPC_CONTROL_TEST)),1,0)
+ifneq ($(filter 1,$(INSPECTION_SIMULATION) $(INFERENCE_DIAGNOSTIC)),)
+$(error QP/C requires the legacy diagnostic and inspection simulation modes to be disabled)
 endif
 ifeq ($(LAB5_QPC_CONTROL_TEST),1)
+ifneq ($(INFERENCE_LIVE),1)
+$(error LAB5_QPC_CONTROL_TEST requires INFERENCE_LIVE=1)
+endif
 override BUILD_DIR := build/lab5-qpc-control-test
 override TARGET := firmware-qpc-control-test
 C_DEFS += -DVERIFEYE_QPC_CONTROL_TEST
 else
+ifneq ($(INFERENCE_LIVE),0)
+$(error LAB5_QPC_BRINGUP requires INFERENCE_LIVE=0)
+endif
 override BUILD_DIR := build/lab5-qpc
 override TARGET := firmware-qpc
 endif
 OWN_C_SOURCES := $(filter-out RTOS/Src/freertos_startup.c RTOS/Src/freertos_console.c RTOS/Src/freertos_storage.c,$(OWN_C_SOURCES)) \
                  $(wildcard QP/Src/*.c)
+ifeq ($(LAB5_QPC_BRINGUP),1)
+OWN_C_SOURCES := $(filter-out QP/Src/qp_camera.c QP/Src/qp_camera_bsp.c,$(OWN_C_SOURCES))
+endif
 C_DEFS += -DVERIFEYE_QPC_BRINGUP
 QPC_DIR := Middlewares/qpc
 ifeq ($(wildcard $(QPC_DIR)/ports/freertos/qf_port.c),)

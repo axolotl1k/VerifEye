@@ -39,7 +39,7 @@ build-qpc:
 build-qpc-control-test:
 	docker run --rm -v $(CURDIR):/workspace -w /workspace \
 	   $(USER_FLAG) $(IMAGE) \
-	   make -C firmware all LAB5_QPC_CONTROL_TEST=1 INFERENCE_LIVE=0
+	   make -C firmware all LAB5_QPC_CONTROL_TEST=1 INFERENCE_LIVE=1
 
 flash:
 	$(ST_FLASH) --reset write $(BIN) 0x08000000

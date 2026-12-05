@@ -20,6 +20,8 @@ typedef union {
     qp_button_edge_evt_t button_edge;
     qp_operator_evt_t operator_action;
     qp_motion_active_evt_t motion;
+    qp_camera_ready_evt_t camera_ready;
+    qp_sccb_done_evt_t sccb_done;
     qp_motor_request_evt_t motor_request;
     qp_motor_state_evt_t motor_state;
 } qp_foundation_event_t;

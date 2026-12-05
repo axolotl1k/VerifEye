@@ -14,6 +14,12 @@ enum {
     QP_MODE_HOLD_SIG,
     QP_OPERATOR_SIG,
     QP_MOTION_ACTIVE_SIG,
+    QP_CAM_START_SIG,
+    QP_CAM_READY_SIG,
+    QP_CAM_TIMEOUT_SIG,
+    QP_CAM_IRQ_SIG,
+    QP_CAM_CHECK_SIG,
+    QP_CAM_SCCB_DONE_SIG,
     QP_CONTROL_SIG_END
 };
 
@@ -42,5 +48,17 @@ typedef struct {
     QEvt super;
     bool active;
 } qp_motion_active_evt_t;
+
+typedef struct {
+    QEvt super;
+    bool camera_ready, inference_ready;
+} qp_camera_ready_evt_t;
+
+typedef struct {
+    QEvt super;
+    uint32_t generation;
+    uint8_t value;
+    bool ok;
+} qp_sccb_done_evt_t;
 
 #endif

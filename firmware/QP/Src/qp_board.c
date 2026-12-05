@@ -103,6 +103,7 @@ void qp_board_start(void)
     qp_diag_init_pool();
 #ifdef VERIFEYE_QPC_CONTROL_TEST
     qp_safety_start(NULL);
+    qp_camera_start(NULL);
 #else
     QActive_ctor(&bringup.super, Q_STATE_CAST(&bringup_initial));
     QTimeEvt_ctorX(&bringup.startup_tick, &bringup.super, BRINGUP_TICK_SIG, 0U);
