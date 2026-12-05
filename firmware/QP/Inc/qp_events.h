@@ -161,6 +161,7 @@ typedef struct {
     qp_camera_op_t operation;
     qp_result_t result;
     qp_lease_id_t lease_id;
+    bool uniform;
     union {
         qp_frame_view_t capture;
         inspection_prediction_t prediction;

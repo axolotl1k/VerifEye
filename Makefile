@@ -17,7 +17,7 @@ else
     MONITOR   ?= picocom -b $(BAUD) --imap lfcrlf $(PORT)
 endif
 
-.PHONY: all build build-sim build-qpc build-qpc-io-test flash monitor clean help
+.PHONY: all build build-sim build-qpc build-qpc-control-test build-qpc-io-test build-qpc-integrated flash monitor clean help
 
 all: build
 
@@ -38,7 +38,16 @@ build-qpc:
 
 build-qpc-io-test:
 	docker run --rm -v "$(CURDIR):/workspace" -w /workspace $(USER_FLAG) $(IMAGE) \
-	   make -C firmware all LAB5_QPC_BRINGUP=1 LAB5_QPC_IO_TEST=1 INFERENCE_LIVE=0
+	   make -C firmware all LAB5_QPC_IO_TEST=1 INFERENCE_LIVE=0
+
+build-qpc-control-test:
+	docker run --rm -v $(CURDIR):/workspace -w /workspace \
+	   $(USER_FLAG) $(IMAGE) \
+	   make -C firmware all LAB5_QPC_CONTROL_TEST=1 INFERENCE_LIVE=1
+
+build-qpc-integrated:
+	docker run --rm -v "$(CURDIR):/workspace" -w /workspace $(USER_FLAG) $(IMAGE) \
+	   make -C firmware all LAB5_QPC_INTEGRATED=1 INFERENCE_LIVE=1
 
 flash:
 	$(ST_FLASH) --reset write $(BIN) 0x08000000
@@ -54,6 +63,7 @@ clean:
 help:
 	@echo "Доступні команди:"
 	@echo "  make build    - скомпілювати прошивку всередині Docker-образу $(IMAGE)"
+	@echo "  make build-qpc-integrated - зібрати повну прошивку ЛР5"
 	@echo "  make build-sim - зібрати окрему тестову прошивку"
 	@echo "  make flash    - прошити $(BIN) на STM32 за адресою 0x08000000"
 	@echo "  make monitor  - відкрити UART монітор на порту $(PORT)"

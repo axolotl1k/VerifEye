@@ -3,6 +3,7 @@
 
 #include <stdbool.h>
 #include "verifeye_contract.h"
+#include "ov5640.h"
 
 #define CAMERA_FRAME_WIDTH 320U
 #define CAMERA_FRAME_HEIGHT 240U
@@ -69,6 +70,10 @@ extern volatile camera_debug_t g_camera_debug;
  * Init/mode changes block; capture/process do not wait for a frame. */
 ve_result_t camera_service_init(void);
 ve_result_t camera_service_reinitialize(void);
+ve_result_t camera_service_config_begin(void);
+bool camera_service_config_result(const ov5640_config_step_t *step, bool completed, uint8_t observed);
+void camera_service_config_finish(void);
+void camera_capture_cancel(void);
 void camera_service_process(void);
 /* Mode/reinit commands block while idle/failed, outside the capture poll. */
 void camera_diagnostic_process(void);

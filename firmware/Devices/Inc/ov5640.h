@@ -1,6 +1,7 @@
 #ifndef DEVICES_OV5640_H
 #define DEVICES_OV5640_H
 
+#include <stddef.h>
 #include <stdint.h>
 #include <stdbool.h>
 
@@ -40,6 +41,21 @@ typedef struct {
 
 bool ov5640_init(ov5640_t *dev, const ov5640_ops_t *ops);
 bool ov5640_read_id(ov5640_t *dev, uint16_t *id);
+
+typedef enum {
+    OV5640_CONFIG_WRITE, OV5640_CONFIG_VERIFY, OV5640_CONFIG_ID_HIGH,
+    OV5640_CONFIG_ID_LOW, OV5640_CONFIG_DELAY
+} ov5640_config_kind_t;
+
+typedef struct {
+    ov5640_config_kind_t kind;
+    uint16_t reg;
+    uint8_t value;
+} ov5640_config_step_t;
+
+bool ov5640_config_step(size_t index, bool color_bars, ov5640_config_step_t *step);
+bool ov5640_config_result(ov5640_t *dev, const ov5640_config_step_t *step,
+                          bool completed, uint8_t observed);
 
 /* Blocking foreground configuration; color_bars=false selects the scene.
  * Module oscillator: 24 MHz. 320x240, 640 byte stride, RGB565 little endian:
