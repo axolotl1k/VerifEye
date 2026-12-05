@@ -1,7 +1,7 @@
 #include "qp_diagnostics.h"
 
 #include "platform_perf.h"
-#include "qp_events.h"
+#include "qp_control_signals.h"
 #include "qsafe.h"
 
 enum { FOUNDATION_POOL_BLOCKS = 24U };
@@ -16,6 +16,14 @@ typedef union {
     qp_cancel_evt_t cancel;
     qp_frame_consumed_evt_t frame_consumed;
     qp_adc_sample_evt_t adc_sample;
+    qp_adc_done_evt_t adc_done;
+    qp_button_edge_evt_t button_edge;
+    qp_stop_probe_evt_t stop_probe;
+    qp_operator_evt_t operator_action;
+    qp_motion_active_evt_t motion;
+    qp_camera_ready_evt_t camera_ready;
+    qp_sccb_done_evt_t sccb_done;
+    qp_test_record_evt_t test_record;
     qp_motor_request_evt_t motor_request;
     qp_motor_state_evt_t motor_state;
 } qp_foundation_event_t;

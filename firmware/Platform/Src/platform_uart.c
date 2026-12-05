@@ -220,17 +220,30 @@ static bool write_chunk(UART_HandleTypeDef *port, const uint8_t *bytes, uint16_t
 {
     if (port != &huart2 || tx_wait == NULL) { return HAL_UART_Transmit(port, bytes, count, 100U) == HAL_OK; }
 
-    tx_complete = false;
-    if (HAL_UART_Transmit_IT(port, bytes, count) != HAL_OK) { return false; }
+    if (!platform_uart_tx_begin(bytes, count)) { return false; }
     while (!tx_complete)
     {
         if (!tx_wait() && !tx_complete)
         {
-            (void)HAL_UART_AbortTransmit(port);
+            platform_uart_tx_abort();
             return false;
         }
     }
     return true;
+}
+
+bool platform_uart_tx_begin(const void *data, uint16_t size)
+{
+    tx_complete = false;
+    return HAL_UART_Transmit_IT(&huart2, data, size) == HAL_OK;
+}
+
+bool platform_uart_tx_complete(void) { return tx_complete; }
+
+void platform_uart_tx_abort(void)
+{
+    (void)HAL_UART_AbortTransmit(&huart2);
+    tx_complete = false;
 }
 
 static bool write_bytes(UART_HandleTypeDef *port, const void *data, size_t remaining)

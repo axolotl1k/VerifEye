@@ -943,6 +943,52 @@ static void stop_keeps_the_frame_until_the_pending_write_finishes(void)
     TEST_ASSERT_EQUAL(INS_ERR_STOP, latest.error);
 }
 
+static void failed_pending_write_stops_sorting_and_releases_the_frame(void)
+{
+    inspection_io_t async_io = io;
+    async_io.store_poll = poll_store;
+    TEST_ASSERT_TRUE(inspection_init(&fsm, &config, &services, &async_io));
+    store_completion = INS_BUSY;
+    to_log();
+    tick(14U);
+    TEST_ASSERT_EQUAL(INS_WAIT_CLEAR, fsm.state);
+    TEST_ASSERT_TRUE(borrowed);
+
+    store_completion = INS_IO;
+    tick(15U);
+    TEST_ASSERT_EQUAL(INS_FAULT, fsm.state);
+    TEST_ASSERT_EQUAL(INS_ERR_STORAGE, fsm.error);
+    TEST_ASSERT_FALSE(motor_enabled);
+    TEST_ASSERT_EQUAL_UINT(0U, fsm.completed);
+
+    tick(16U);
+    TEST_ASSERT_FALSE(borrowed);
+    TEST_ASSERT_EQUAL_UINT(1U, releases);
+    TEST_ASSERT_EQUAL(INS_ERROR, latest.outcome);
+    TEST_ASSERT_EQUAL(INS_ERR_STORAGE, latest.error);
+}
+
+static void failed_gate_return_keeps_the_fault_until_the_gate_recovers(void)
+{
+    to_log();
+    tick(14U);
+    TEST_ASSERT_EQUAL(INS_WAIT_CLEAR, fsm.state);
+    gate_ok = false;
+    tick(15U);
+    TEST_ASSERT_EQUAL(INS_FAULT, fsm.state);
+    TEST_ASSERT_EQUAL(INS_ERR_SERVO, fsm.error);
+    TEST_ASSERT_FALSE(motor_enabled);
+
+    input.acknowledge = true;
+    tick(16U);
+    TEST_ASSERT_EQUAL(INS_FAULT, fsm.state);
+    gate_ok = true;
+    input.acknowledge = true;
+    tick(17U);
+    TEST_ASSERT_EQUAL(INS_IDLE, fsm.state);
+    TEST_ASSERT_EQUAL_UINT16(config.neutral_angle, angle);
+}
+
 static void jam_retry_while_a_frame_is_in_the_storage_task(void)
 {
     inspection_io_t async_io = io;
@@ -996,6 +1042,8 @@ int main(void)
     RUN_TEST(stop_drains_async_recovery_before_acknowledgment);
     RUN_TEST(motor_releases_one_box_while_storage_retains_the_frame);
     RUN_TEST(stop_keeps_the_frame_until_the_pending_write_finishes);
+    RUN_TEST(failed_pending_write_stops_sorting_and_releases_the_frame);
+    RUN_TEST(failed_gate_return_keeps_the_fault_until_the_gate_recovers);
     RUN_TEST(jam_retry_while_a_frame_is_in_the_storage_task);
     return UNITY_END();
 }

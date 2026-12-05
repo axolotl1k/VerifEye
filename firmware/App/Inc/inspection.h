@@ -108,6 +108,14 @@ typedef struct {
     bool beam_candidate_pending, jam_retried, recovery_pending, store_pending;
 } inspection_t;
 
+typedef enum { INS_BEAM_UNCHANGED, INS_BEAM_CLEAR, INS_BEAM_BLOCKED } inspection_beam_t;
+
+inspection_config_t inspection_defaults(bool synthetic, bool live_camera);
+inspection_beam_t inspection_classify_beam(const inspection_config_t *, uint16_t raw);
+bool inspection_prediction_valid(const inspection_config_t *, const inspection_frame_t *,
+                                 const inspection_prediction_t *, bool synthetic);
+inspection_outcome_t inspection_classify_prediction(const inspection_config_t *,
+                                                    const inspection_prediction_t *);
 bool inspection_motion_config_valid(const inspection_config_t *);
 bool inspection_beam_config_valid(const inspection_config_t *);
 bool inspection_init(inspection_t *, const inspection_config_t *,

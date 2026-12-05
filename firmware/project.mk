@@ -13,15 +13,47 @@ OWN_C_SOURCES := $(filter-out App/Src/inspection_services.c,$(OWN_C_SOURCES)) Te
 C_DEFS += -DINSPECTION_SIMULATION
 endif
 
-ifeq ($(LAB5_QPC_BRINGUP),1)
-INFERENCE_LIVE ?= 0
-ifneq ($(filter 1,$(INSPECTION_SIMULATION) $(INFERENCE_LIVE) $(INFERENCE_DIAGNOSTIC)),)
-$(error LAB5_QPC_BRINGUP requires inference and inspection simulation to be disabled)
+QPC_LIVE_CONTROL := $(filter 1,$(LAB5_QPC_CONTROL_TEST) $(LAB5_QPC_INTEGRATED))
+QPC_ENABLED := $(filter 1,$(LAB5_QPC_BRINGUP) $(LAB5_QPC_IO_TEST) $(QPC_LIVE_CONTROL))
+ifneq ($(QPC_ENABLED),)
+ifneq ($(words $(QPC_ENABLED)),1)
+$(error Select only one QP/C build target)
 endif
+INFERENCE_LIVE ?= $(if $(QPC_LIVE_CONTROL),1,0)
+ifneq ($(filter 1,$(INSPECTION_SIMULATION) $(INFERENCE_DIAGNOSTIC)),)
+$(error QP/C requires the legacy diagnostic and inspection simulation modes to be disabled)
+endif
+ifneq ($(INFERENCE_LIVE),$(if $(QPC_LIVE_CONTROL),1,0))
+$(error Integrated and control-test profiles require INFERENCE_LIVE=1; other QP/C profiles require 0)
+endif
+ifeq ($(LAB5_QPC_INTEGRATED),1)
+override BUILD_DIR := build/lab5-qpc-integrated
+override TARGET := firmware-qpc-integrated
+C_DEFS += -DVERIFEYE_QPC_INTEGRATED
+else ifeq ($(LAB5_QPC_CONTROL_TEST),1)
+override BUILD_DIR := build/lab5-qpc-control-test
+override TARGET := firmware-qpc-control-test
+OWN_C_SOURCES += TestSupport/qp_control_peers.c TestSupport/qp_control_uart_bsp.c
+C_DEFS += -DVERIFEYE_QPC_CONTROL_TEST
+else ifeq ($(LAB5_QPC_IO_TEST),1)
+override BUILD_DIR := build/lab5-qpc-io-test
+override TARGET := firmware-qpc-io-test
+OWN_C_SOURCES += TestSupport/qp_io_test.c
+C_DEFS += -DVERIFEYE_QPC_IO_TEST
+else
 override BUILD_DIR := build/lab5-qpc
 override TARGET := firmware-qpc
+endif
 OWN_C_SOURCES := $(filter-out RTOS/Src/freertos_startup.c RTOS/Src/freertos_console.c RTOS/Src/freertos_storage.c,$(OWN_C_SOURCES)) \
                  $(wildcard QP/Src/*.c)
+ifneq ($(QPC_LIVE_CONTROL),)
+C_DEFS += -DVERIFEYE_QPC_LIVE_CONTROL
+else
+OWN_C_SOURCES := $(filter-out QP/Src/qp_camera.c QP/Src/qp_camera_bsp.c QP/Src/qp_controller.c,$(OWN_C_SOURCES))
+endif
+ifeq ($(LAB5_QPC_IO_TEST),1)
+OWN_C_SOURCES := $(filter-out QP/Src/qp_adc.c QP/Src/qp_adc_bsp.c QP/Src/qp_safety.c QP/Src/qp_safety_bsp.c,$(OWN_C_SOURCES))
+endif
 C_DEFS += -DVERIFEYE_QPC_BRINGUP
 QPC_DIR := Middlewares/qpc
 ifeq ($(wildcard $(QPC_DIR)/ports/freertos/qf_port.c),)
@@ -39,7 +71,7 @@ C_DEFS += -DLFS_NO_MALLOC -DLFS_NO_DEBUG -DLFS_NO_WARN -DLFS_NO_ERROR
 FREERTOS_DIR := Middlewares/FreeRTOS
 FREERTOS_PORT := $(FREERTOS_DIR)/portable/GCC/ARM_CM7/r0p1
 C_SOURCES += $(wildcard $(FREERTOS_DIR)/*.c) $(FREERTOS_PORT)/port.c
-ifneq ($(LAB5_QPC_BRINGUP),1)
+ifeq ($(QPC_ENABLED),)
 C_SOURCES += $(FREERTOS_DIR)/portable/MemMang/heap_4.c
 endif
 C_INCLUDES += -IRTOS/Inc -I$(FREERTOS_DIR)/include -I$(FREERTOS_PORT)

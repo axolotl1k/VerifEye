@@ -4,12 +4,20 @@
 #include "qsafe.h"
 #include "platform_perf.h"
 #include "qp_diagnostics.h"
-#include "qp_events.h"
+#include "qp_control_signals.h"
+#include "qp_io.h"
+
+#ifdef VERIFEYE_QPC_IO_TEST
+void qp_io_test_start(void);
+#endif
 
 _Static_assert(QP_VERSION == 816U, "VerifEye Lab 5 requires QP/C 8.1.6");
 _Static_assert(configMAX_PRIORITIES > QF_MAX_ACTIVE, "FreeRTOS needs a slot for IDLE");
 
-enum { BRINGUP_START_SIG = QP_APP_SIG_END, BRINGUP_TICK_SIG, BRINGUP_MODE_EDGE_SIG };
+static QSubscrList subscribers[QP_MAX_PUB_SIG];
+
+#if !defined(VERIFEYE_QPC_LIVE_CONTROL) && !defined(VERIFEYE_QPC_IO_TEST)
+enum { BRINGUP_START_SIG = QP_CONTROL_SIG_END, BRINGUP_TICK_SIG, BRINGUP_MODE_EDGE_SIG };
 enum { BRINGUP_PRIORITY = 1U, BRINGUP_QUEUE_LENGTH = 8U, BRINGUP_STACK_WORDS = 512U };
 
 typedef struct {
@@ -19,9 +27,9 @@ typedef struct {
 
 static bringup_t bringup;
 static QEvtPtr bringup_queue[BRINGUP_QUEUE_LENGTH];
-static QSubscrList subscribers[QP_MAX_PUB_SIG];
 static StackType_t bringup_stack[BRINGUP_STACK_WORDS];
 static const QEvt mode_edge = QEVT_INITIALIZER(BRINGUP_MODE_EDGE_SIG);
+#endif
 
 static bool uart3_wait(uint32_t flag)
 {
@@ -42,6 +50,7 @@ static void uart3_write(const char *text)
     }
 }
 
+#if !defined(VERIFEYE_QPC_LIVE_CONTROL) && !defined(VERIFEYE_QPC_IO_TEST)
 static QState bringup_ready(bringup_t * const me, const QEvt * const event)
 {
     switch (event->sig) {
@@ -75,28 +84,70 @@ static QState bringup_initial(bringup_t * const me, const QEvt * const event)
     (void)event;
     return Q_TRAN(&bringup_waiting);
 }
+#endif
+
+uint32_t qp_board_ticks(uint32_t milliseconds)
+{
+    const uint32_t ticks = (uint32_t)(((uint64_t)milliseconds * configTICK_RATE_HZ + 999U) / 1000U);
+    return ticks == 0U ? 1U : ticks;
+}
+
+void qp_board_start_ao(QActive *ao, const char *name, uint8_t priority, QEvtPtr *queue,
+                       uint_fast16_t capacity, StackType_t *stack, uint_fast16_t stack_bytes)
+{
+    QActive_setAttr(ao, TASK_NAME_ATTR, name);
+    QActive_start(ao, QF_prioSpec(priority, 0U), queue, capacity, stack, stack_bytes, NULL);
+    qp_diag_register(ao, name, (uint16_t)capacity);
+}
 
 void qp_board_start(void)
 {
     QF_init();
     QActive_psInit(subscribers, Q_DIM(subscribers));
     qp_diag_init_pool();
+#if defined(VERIFEYE_QPC_INTEGRATED)
+    qp_io_start(qp_controller_ao);
+    qp_controller_start(qp_console_ao, qp_storage_ao);
+#elif defined(VERIFEYE_QPC_CONTROL_TEST)
+    qp_test_peers_start();
+    qp_controller_start(qp_test_console_ao, qp_test_storage_ao);
+#endif
+#ifdef VERIFEYE_QPC_LIVE_CONTROL
+    qp_safety_start(qp_controller_ao);
+    qp_camera_start(qp_controller_ao);
+#elif defined(VERIFEYE_QPC_IO_TEST)
+    qp_io_test_start();
+#else
     QActive_ctor(&bringup.super, Q_STATE_CAST(&bringup_initial));
     QTimeEvt_ctorX(&bringup.startup_tick, &bringup.super, BRINGUP_TICK_SIG, 0U);
-    QActive_setAttr(&bringup.super, TASK_NAME_ATTR, "QPBringup");
-    QActive_start(&bringup.super, QF_prioSpec(BRINGUP_PRIORITY, 0U),
-                  bringup_queue, Q_DIM(bringup_queue), bringup_stack,
-                  sizeof(bringup_stack), NULL);
-    qp_diag_register(&bringup.super, "QPBringup", BRINGUP_QUEUE_LENGTH);
+    qp_board_start_ao(&bringup.super, "QPBringup", BRINGUP_PRIORITY, bringup_queue,
+                      Q_DIM(bringup_queue), bringup_stack, sizeof(bringup_stack));
     QACTIVE_POST(&bringup.super, Q_NEW(QEvt, BRINGUP_START_SIG), NULL);
+#endif
+#ifndef VERIFEYE_QPC_IO_TEST
+    qp_adc_start();
+#endif
     (void)QF_run();
     Q_onError("qp_board", 1);
+}
+
+void qp_board_control_fault(void)
+{
+    Q_onError("controller_hw", 1);
 }
 
 void QF_onStartup(void)
 {
     HAL_NVIC_SetPriority(BTN_MODE_EXTI_IRQn, configLIBRARY_MAX_SYSCALL_INTERRUPT_PRIORITY, 0U);
+#if defined(VERIFEYE_QPC_INTEGRATED)
+    uart3_write("QP INTEGRATED " QP_VERSION_STR " FreeRTOS " tskKERNEL_VERSION_NUMBER "\r\n");
+#elif defined(VERIFEYE_QPC_IO_TEST)
+    uart3_write("QP IO TEST (CLI and LittleFS; no inspection)\r\n");
+#elif defined(VERIFEYE_QPC_CONTROL_TEST)
+    uart3_write("QP CONTROL TEST " QP_VERSION_STR " FreeRTOS " tskKERNEL_VERSION_NUMBER "\r\n");
+#else
     uart3_write("QP BRINGUP " QP_VERSION_STR " FreeRTOS " tskKERNEL_VERSION_NUMBER "\r\n");
+#endif
 }
 
 void QF_onCleanup(void)
@@ -107,6 +158,11 @@ void QF_onCleanup(void)
 
 void qp_board_button_irq(void)
 {
+#if defined(VERIFEYE_QPC_IO_TEST)
+    __HAL_GPIO_EXTI_CLEAR_IT(BTN_MODE_Pin | BTN_TRIG_Pin);
+#elif defined(VERIFEYE_QPC_LIVE_CONTROL)
+    qp_safety_button_irq();
+#else
     BaseType_t woken = pdFALSE;
     if (__HAL_GPIO_EXTI_GET_IT(BTN_MODE_Pin) != 0U) {
         __HAL_GPIO_EXTI_CLEAR_IT(BTN_MODE_Pin);
@@ -116,6 +172,7 @@ void qp_board_button_irq(void)
     }
     __HAL_GPIO_EXTI_CLEAR_IT(BTN_TRIG_Pin);
     portYIELD_FROM_ISR(woken);
+#endif
 }
 
 void vApplicationTickHook(void)

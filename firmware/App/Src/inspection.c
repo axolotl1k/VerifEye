@@ -75,13 +75,13 @@ static void update_beam(inspection_t *s, uint16_t raw)
 {
     s->sensor_raw = raw;
     if (!s->config.sensor_calibrated) { return; }
-    const bool low = s->config.blocked_when_low;
-    if (low ? raw <= s->config.block_threshold : raw >= s->config.block_threshold)
+    const inspection_beam_t beam = inspection_classify_beam(&s->config, raw);
+    if (beam == INS_BEAM_BLOCKED)
     {
         s->blocked = true;
         s->beam_known = true;
     }
-    else if (low ? raw >= s->config.clear_threshold : raw <= s->config.clear_threshold)
+    else if (beam == INS_BEAM_CLEAR)
     {
         s->blocked = false;
         s->beam_known = true;
@@ -228,9 +228,7 @@ static void process_inference(inspection_t *s, uint32_t now)
     inspection_prediction_t *p = &s->record.prediction;
     inspection_result_t r = s->services->infer(&s->frame, p);
     if (r == INS_BUSY) { return; }
-    if (r != INS_OK || p->model_used == s->services->simulation ||
-        p->frame_sequence != s->frame.sequence || p->score_scale != s->config.score_scale ||
-        (p->valid ? p->marker_class >= 16U : p->marker_class != UINT8_MAX))
+    if (r != INS_OK || !inspection_prediction_valid(&s->config, &s->frame, p, s->services->simulation))
     {
         fault(s, r == INS_UNAVAILABLE ? INS_ERR_INFERENCE_UNAVAILABLE : INS_ERR_INFERENCE, now);
         return;
@@ -239,10 +237,49 @@ static void process_inference(inspection_t *s, uint32_t now)
     {
         s->services->inference_finished(now, p->duration_us, s->services->simulation);
     }
-    const bool allowed = p->valid && p->peak_score >= s->config.min_peak_score &&
-                         (s->config.allowed_markers & (1U << p->marker_class)) != 0U;
-    s->record.outcome = allowed ? INS_PASS : INS_REJECT;
+    s->record.outcome = inspection_classify_prediction(&s->config, p);
     enter(s, INS_SORT, now);
+}
+
+inspection_config_t inspection_defaults(bool synthetic, bool live_camera)
+{
+    return (inspection_config_t){
+        .block_threshold = 3000U, .clear_threshold = 2200U,
+        .allowed_markers = synthetic ? 1U : 0U,
+        .pass_angle = 90U, .reject_angle = 45U, .neutral_angle = 90U,
+        .score_scale = 1000U, .settle_ms = 100U, .gate_hold_ms = 300U,
+        .motor_settle_ms = 100U, .motor_release_ms = 300U, .jam_timeout_ms = 2500U,
+        .jam_retry_enabled = true, .beam_confirm_ms = 40U,
+        .capture_timeout_ms = live_camera ? 250U : 100U, .storage_timeout_ms = 500U,
+    };
+}
+
+inspection_beam_t inspection_classify_beam(const inspection_config_t *config, uint16_t raw)
+{
+    if (config->blocked_when_low ? raw <= config->block_threshold : raw >= config->block_threshold) {
+        return INS_BEAM_BLOCKED;
+    }
+    if (config->blocked_when_low ? raw >= config->clear_threshold : raw <= config->clear_threshold) {
+        return INS_BEAM_CLEAR;
+    }
+    return INS_BEAM_UNCHANGED;
+}
+
+bool inspection_prediction_valid(const inspection_config_t *config, const inspection_frame_t *frame,
+                                 const inspection_prediction_t *prediction, bool synthetic)
+{
+    return prediction->model_used != synthetic && prediction->frame_sequence == frame->sequence &&
+           prediction->score_scale == config->score_scale &&
+           (prediction->valid ? prediction->marker_class < 16U : prediction->marker_class == UINT8_MAX);
+}
+
+inspection_outcome_t inspection_classify_prediction(const inspection_config_t *config,
+                                                    const inspection_prediction_t *prediction)
+{
+    const bool allowed = prediction->valid && prediction->marker_class < 16U &&
+                         prediction->peak_score >= config->min_peak_score &&
+                         (config->allowed_markers & (1U << prediction->marker_class)) != 0U;
+    return allowed ? INS_PASS : INS_REJECT;
 }
 
 bool inspection_motion_config_valid(const inspection_config_t *config)

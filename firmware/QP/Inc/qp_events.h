@@ -19,6 +19,7 @@ typedef enum {
     QP_FRAME_CONSUMED_SIG,
     QP_MOTOR_REQUEST_SIG,
     QP_MOTOR_STATE_SIG,
+    QP_STORAGE_HEALTH_SIG,
     QP_APP_SIG_END
 } qp_app_signal_t;
 
@@ -146,6 +147,11 @@ typedef struct {
     uint32_t started_ms, started_cycles, elapsed_ms, elapsed_cycles;
 } qp_storage_reply_evt_t;
 
+typedef struct {
+    QEvt super;
+    storage_result_t result;
+} qp_storage_health_evt_t;
+
 typedef enum { QP_CAMERA_CAPTURE, QP_CAMERA_INFER, QP_CAMERA_RELEASE, QP_CAMERA_RECOVER } qp_camera_op_t;
 
 typedef struct {
@@ -161,6 +167,7 @@ typedef struct {
     qp_camera_op_t operation;
     qp_result_t result;
     qp_lease_id_t lease_id;
+    bool uniform;
     union {
         qp_frame_view_t capture;
         inspection_prediction_t prediction;

@@ -256,6 +256,9 @@ void DMA2_Stream1_IRQHandler(void)
 
   /* USER CODE END DMA2_Stream1_IRQn 0 */
   platform_camera_dma_irq();
+#ifdef VERIFEYE_QPC_LIVE_CONTROL
+  qp_board_camera_irq();
+#endif
   /* USER CODE BEGIN DMA2_Stream1_IRQn 1 */
 
   /* USER CODE END DMA2_Stream1_IRQn 1 */
@@ -265,5 +268,8 @@ void DMA2_Stream1_IRQHandler(void)
 void DCMI_IRQHandler(void)
 {
   platform_camera_dcmi_irq();
+#ifdef VERIFEYE_QPC_LIVE_CONTROL
+  qp_board_camera_irq();
+#endif
 }
 /* USER CODE END 1 */
