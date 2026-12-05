@@ -15,11 +15,17 @@ QP_BLOCKING = re.compile(
 )
 HEADERS = {}
 FB_INCLUDE = FIRMWARE / "AI/vendor/flatbuffers/include"
+QPC = FIRMWARE / "Middlewares/qpc"
+QPC_INCLUDE_DIRS = (QPC / "include", QPC / "ports/freertos")
 for header in FIRMWARE.rglob("*.h"):
+    HEADERS.setdefault(header.relative_to(FIRMWARE).as_posix(), [header.resolve()])
+    # QP/C example projects contain their own app.h; only the selected port and
+    # public include directory are on the firmware's compiler search path.
+    if header.is_relative_to(QPC) and not any(header.is_relative_to(root) for root in QPC_INCLUDE_DIRS):
+        continue
     # FlatBuffers exports names such as <flatbuffers/string.h>, alongside libc's <string.h>.
     name = header.relative_to(FB_INCLUDE).as_posix() if header.is_relative_to(FB_INCLUDE) else header.name
     HEADERS.setdefault(name, []).append(header.resolve())
-    HEADERS.setdefault(header.relative_to(FIRMWARE).as_posix(), [header.resolve()])
 
 
 def source(path):
