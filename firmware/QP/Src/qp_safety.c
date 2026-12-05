@@ -150,11 +150,19 @@ static QState safety_active(safety_t * const me, const QEvt * const event)
         break;
     }
     case QP_MODE_DEBOUNCE_SIG:
-        settle_input(me, true, platform_perf_ms());
+    case QP_TRIGGER_DEBOUNCE_SIG: {
+        const bool mode = event->sig == QP_MODE_DEBOUNCE_SIG;
+        const button_input_t *button = mode ? &me->mode : &me->trigger;
+        const uint32_t now = platform_perf_ms();
+        const uint32_t elapsed = now - button->edge_ms;
+        if (elapsed < PLATFORM_BUTTON_DEBOUNCE_MS) {
+            QTimeEvt *debounce = mode ? &me->mode_debounce : &me->trigger_debounce;
+            (void)QTimeEvt_rearm(debounce, qp_board_ticks(PLATFORM_BUTTON_DEBOUNCE_MS - elapsed));
+        } else {
+            settle_input(me, mode, now);
+        }
         break;
-    case QP_TRIGGER_DEBOUNCE_SIG:
-        settle_input(me, false, platform_perf_ms());
-        break;
+    }
     case QP_MODE_HOLD_SIG:
         if (me->mode.pressed && me->mode.accepted) {
             const uint32_t now = platform_perf_ms();
