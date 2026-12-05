@@ -458,6 +458,26 @@ static void test_incremental_defect_and_stream_cursors(void)
     stopped();
 }
 
+static void test_inspection_space_recovers_after_removing_large_file(void)
+{
+    nor_reset();
+    CHECK(w25q64_init(&flash, nor_ops()));
+    CHECK(platform_storage_init(&flash, OFFSET, 48U) == STORAGE_OK);
+    CHECK(storage_inspection_space() == STORAGE_NOT_MOUNTED);
+    CHECK(platform_storage_format_unmounted() == STORAGE_OK);
+    CHECK(platform_storage_mount() == STORAGE_OK);
+    CHECK(storage_inspection_space() == STORAGE_OK);
+    CHECK(storage_write_text("/tiny", "one small directory entry") == STORAGE_OK);
+    for (size_t i = 0U; i < 48U; ++i) { append("/previous-frame", data, sizeof(data)); }
+    CHECK(storage_inspection_space() == STORAGE_NO_SPACE);
+    CHECK(platform_storage_remove_file("/tiny") == STORAGE_OK);
+    CHECK(storage_inspection_space() == STORAGE_NO_SPACE);
+    CHECK(platform_storage_remove_file("/previous-frame") == STORAGE_OK);
+    CHECK(storage_inspection_space() == STORAGE_OK);
+    CHECK(platform_storage_unmount() == STORAGE_OK);
+    CHECK(!nor_protocol_error);
+}
+
 static void test_recovery_remount_preserves_files_and_never_provisions(void)
 {
     blank();
@@ -526,8 +546,9 @@ int main(void)
     test_inspection_records_and_frames();
     test_littlefs_console_mutations();
     test_incremental_defect_and_stream_cursors();
+    test_inspection_space_recovers_after_removing_large_file();
     test_recovery_remount_preserves_files_and_never_provisions();
     test_settings_replace_survives_power_loss();
-    puts("PASS: 12 storage test groups using real LittleFS and test-only SPI NOR");
+    puts("PASS: 13 storage test groups using real LittleFS and test-only SPI NOR");
     return 0;
 }

@@ -111,6 +111,14 @@ static bool storage_available(const controller_t *me)
     return me->storage_status == STORAGE_OK && me->storage_loaded;
 }
 
+static bool accept_storage_health(controller_t *me, const qp_storage_health_evt_t *event)
+{
+    if (!me->storage_loaded || me->storage_status != STORAGE_NO_SPACE ||
+        event->result != STORAGE_OK) { return false; }
+    me->storage_status = STORAGE_OK;
+    return true;
+}
+
 static bool resources_quiet(const controller_t *me)
 {
     return me->storage_id == 0U && me->camera_id == 0U && me->frame.lease_id == 0U &&
@@ -537,6 +545,9 @@ static QState ctrl_root(controller_t * const me, const QEvt * const event)
         return Q_HANDLED();
     case QP_STORAGE_REPLY_SIG:
         (void)storage_matches(me, (const qp_storage_reply_evt_t *)event);
+        return Q_HANDLED();
+    case QP_STORAGE_HEALTH_SIG:
+        (void)accept_storage_health(me, (const qp_storage_health_evt_t *)event);
         return Q_HANDLED();
     default:
         return Q_SUPER(&QHsm_top);
@@ -1042,6 +1053,11 @@ static QState ctrl_fault(controller_t * const me, const QEvt * const event)
     case QP_STORAGE_REPLY_SIG:
         if (storage_matches(me, (const qp_storage_reply_evt_t *)event)) {
             me->fault_log_active = false;
+            fault_progress(me);
+        }
+        return Q_HANDLED();
+    case QP_STORAGE_HEALTH_SIG:
+        if (accept_storage_health(me, (const qp_storage_health_evt_t *)event)) {
             fault_progress(me);
         }
         return Q_HANDLED();

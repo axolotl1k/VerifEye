@@ -11,6 +11,31 @@ typedef union {
 static QF_MPOOL_EL(filesystem_event_t) filesystem_pool[6];
 static const QEvt uart_event = QEVT_INITIALIZER(QP_IO_UART_SIG);
 
+StackType_t *qp_io_flash_context(StackType_t *top, void (*entry)(void))
+{
+    /* Eight core registers, LR and sixteen callee-saved VFP registers. */
+    enum { CORE_LR_SLOT = 8U, SAVED_WORDS = 25U };
+    StackType_t *ctx = (StackType_t *)((uintptr_t)top & ~(uintptr_t)7U) - SAVED_WORDS;
+    for (size_t i = 0U; i < SAVED_WORDS; ++i) { ctx[i] = 0U; }
+    ctx[CORE_LR_SLOT] = (StackType_t)(uintptr_t)entry;
+    return ctx;
+}
+
+__attribute__((naked, noinline))
+void qp_io_flash_switch(StackType_t **suspended __attribute__((unused)),
+                        StackType_t *resume __attribute__((unused)))
+{
+    __asm volatile(
+        "vpush {s16-s31}\n"
+        "push {r4-r11,lr}\n"
+        "mov r2, sp\n"
+        "str r2, [r0]\n"
+        "mov sp, r1\n"
+        "pop {r4-r11,lr}\n"
+        "vpop {s16-s31}\n"
+        "bx lr\n");
+}
+
 void qp_io_start(QActive *controller)
 {
     QF_poolInit(filesystem_pool, sizeof(filesystem_pool), sizeof(filesystem_pool[0]));

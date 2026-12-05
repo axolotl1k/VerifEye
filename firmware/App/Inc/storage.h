@@ -9,6 +9,7 @@ storage_result_t storage_remount(void);
 storage_result_t storage_provision(void);
 storage_result_t storage_reformat(void);
 storage_result_t storage_write_check(void);
+storage_result_t storage_inspection_space(void);
 storage_result_t storage_write_text(const char *path, const char *text);
 storage_result_t storage_append_text(const char *path, const char *text);
 const char *storage_result_text(storage_result_t result);

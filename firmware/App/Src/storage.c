@@ -156,6 +156,17 @@ storage_result_t storage_write_check(void)
     return storage_write_text("/logs/check.txt", "VerifEye LittleFS persistence check");
 }
 
+storage_result_t storage_inspection_space(void)
+{
+    /* Allow for LittleFS CTZ links and a metadata update in addition to the frame. */
+    const uint32_t data_per_block = FLASH_BLOCK_BYTES - 64U;
+    const uint32_t required = (DEFECT_MAX_BYTES + data_per_block - 1U) / data_per_block + 2U;
+    uint32_t free = 0U;
+    const storage_result_t status = platform_storage_free_blocks(&free);
+    if (status != STORAGE_OK) { return status; }
+    return free >= required ? STORAGE_OK : STORAGE_NO_SPACE;
+}
+
 static storage_result_t store_text(const char *path, const char *text, storage_open_mode_t mode)
 {
     if (text == NULL || text[0] == '\0') { return STORAGE_INVALID; }

@@ -28,6 +28,7 @@ bool platform_storage_mounted(void);
 bool platform_storage_read_only(void);
 
 storage_result_t platform_storage_probe_erased(uint32_t *cursor, bool *erased);
+storage_result_t platform_storage_free_blocks(uint32_t *blocks);
 
 storage_result_t platform_storage_mkdir(const char *path);
 storage_result_t platform_storage_open(const char *path, storage_open_mode_t mode);

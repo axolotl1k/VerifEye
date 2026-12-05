@@ -2,26 +2,45 @@
 
 #include "platform_flash.h"
 #include "platform_perf.h"
+#include "qsafe.h"
 #include "storage.h"
 
-enum { STORAGE_PRIORITY = 2U, STORAGE_QUEUE_LENGTH = 8U, STORAGE_STACK_WORDS = 1024U };
+enum { STORAGE_PRIORITY = 2U, STORAGE_QUEUE_LENGTH = 8U };
+enum { FLASH_STACK_WORDS = 1280U, FLASH_GUARD_WORDS = 8U, DISPATCH_STACK_WORDS = 768U };
+enum { FLASH_BOTTOM_GUARD = 8U };
+
+typedef enum { FLASH_MOUNT, FLASH_CONTROLLER, FLASH_FILESYSTEM, FLASH_WRITE, FLASH_CANCEL } flash_work_t;
 
 typedef struct {
     QActive super;
     QActive *controller;
+    QTimeEvt flash_resume;
+    QEQueue deferred;
+    StackType_t *dispatch_sp, *flash_sp;
+    flash_work_t work;
+    QState work_result;
+    bool continuing, finished;
+    void (*select_flash)(bool);
+    uint32_t slice_started;
+    union {
+        qp_storage_request_evt_t controller;
+        qp_io_fs_request_t filesystem;
+    } input;
     w25q64_t flash;
     storage_result_t health;
     bool flash_ready;
     storage_defect_write_t defect;
     storage_sort_record_t record;
     qp_request_id_t id;
+    qp_request_id_t canceled;
     qp_lease_id_t lease;
     uint32_t started_ms, started_cycles, max_step_cycles;
 } storage_ao_t;
 
 static storage_ao_t storage;
 static QEvtPtr queue[STORAGE_QUEUE_LENGTH];
-static StackType_t stack[STORAGE_STACK_WORDS];
+static QEvtPtr deferred_queue[2];
+_Alignas(8) static StackType_t stack[FLASH_STACK_WORDS + FLASH_GUARD_WORDS + DISPATCH_STACK_WORDS];
 static const QEvt write_step = QEVT_INITIALIZER(QP_IO_WRITE_STEP_SIG);
 QActive * const qp_storage_ao = &storage.super;
 
@@ -75,6 +94,17 @@ static void inspect_health(storage_ao_t *me, storage_result_t status)
     }
 }
 
+static void refresh_capacity(storage_ao_t *me)
+{
+    if (me->health != STORAGE_NO_SPACE) { return; }
+    const storage_result_t space = storage_inspection_space();
+    if (space != STORAGE_OK) { inspect_health(me, space); return; }
+    me->health = STORAGE_OK;
+    qp_storage_health_evt_t *event = Q_NEW(qp_storage_health_evt_t, QP_STORAGE_HEALTH_SIG);
+    event->result = STORAGE_OK;
+    QACTIVE_POST(me->controller, &event->super, me);
+}
+
 static storage_result_t reset_filesystem(storage_ao_t *me)
 {
     if (!me->flash_ready) { return STORAGE_IO; }
@@ -83,7 +113,6 @@ static storage_result_t reset_filesystem(storage_ao_t *me)
 
 static void serve_console(storage_ao_t *me, const qp_io_fs_request_t *request, bool writing)
 {
-    const uint32_t started = platform_perf_cycles();
     qp_io_fs_reply_t *reply = Q_NEW(qp_io_fs_reply_t, QP_IO_FS_REPLY_SIG);
     reply->id = request->id;
     reply->op = request->op;
@@ -111,19 +140,22 @@ static void serve_console(storage_ao_t *me, const qp_io_fs_request_t *request, b
             break;
         case IO_FS_REMOVE:
             reply->status = platform_storage_remove_file(request->path);
-            if (reply->status == STORAGE_OK && me->health == STORAGE_NO_SPACE) { me->health = STORAGE_OK; }
             break;
         case IO_FS_RMDIR: reply->status = platform_storage_remove_empty_dir(request->path); break;
         case IO_FS_FORMAT:
             reply->status = reset_filesystem(me);
-            me->health = reply->status;
+            if (reply->status != STORAGE_OK || me->health != STORAGE_NO_SPACE) {
+                me->health = reply->status;
+            }
             break;
         case IO_FS_TEST: reply->status = storage_write_check(); break;
         default: reply->status = STORAGE_INVALID; break;
         }
     }
+    if (reply->status == STORAGE_OK &&
+        (request->op == IO_FS_REMOVE || request->op == IO_FS_RMDIR ||
+         request->op == IO_FS_FORMAT)) { refresh_capacity(me); }
     inspect_health(me, reply->status);
-    if (request->op != IO_FS_STATUS) { record_step(me, started); }
     reply->health = me->health;
     reply->mounted = platform_storage_mounted();
     reply->read_only = platform_storage_read_only();
@@ -203,35 +235,14 @@ static QState serve_controller(storage_ao_t * const me, const qp_storage_request
             me->lease = lease;
             me->started_ms = ms;
             me->started_cycles = cycles;
-            record_step(me, cycles);
             return Q_TRAN(&storage_writing);
         }
         break;
     }
     }
-    record_step(me, cycles);
     inspect_health(me, status);
     send_result(me, request->request_id, request->operation, status, lease, &settings, ms, cycles);
     return Q_HANDLED();
-}
-
-static QState storage_ready(storage_ao_t * const me, const QEvt * const event)
-{
-    switch (event->sig) {
-    case QP_IO_START_SIG: {
-        const uint32_t started = platform_perf_cycles();
-        me->flash_ready = w25q64_init(&me->flash, platform_flash_get_ops());
-        me->health = me->flash_ready ? storage_init(&me->flash) : STORAGE_IO;
-        record_step(me, started);
-        return Q_HANDLED();
-    }
-    case QP_STORAGE_REQUEST_SIG:
-        return serve_controller(me, (const qp_storage_request_evt_t *)event);
-    case QP_IO_FS_REQUEST_SIG:
-        serve_console(me, (const qp_io_fs_request_t *)event, false);
-        return Q_HANDLED();
-    default: return Q_SUPER(&QHsm_top);
-    }
 }
 
 static QState finish_sort(storage_ao_t * const me, storage_result_t status)
@@ -239,46 +250,166 @@ static QState finish_sort(storage_ao_t * const me, storage_result_t status)
     inspect_health(me, status);
     send_result(me, me->id, QP_STORAGE_SORT, status, me->lease, NULL,
                 me->started_ms, me->started_cycles);
+    me->id = me->canceled = me->lease = 0U;
     return Q_TRAN(&storage_ready);
+}
+
+static void check_stacks(void)
+{
+    for (size_t i = 0U; i < FLASH_GUARD_WORDS; ++i) {
+        if (stack[FLASH_STACK_WORDS + i] != UINT32_C(0x51a7d35c) ||
+            stack[FLASH_BOTTOM_GUARD + i] != UINT32_C(0x51a7d35c)) {
+            Q_onError("storage_stack", 1);
+        }
+    }
+}
+
+static void wait_for_flash(uint32_t ms)
+{
+    const uint32_t ticks = ((uint64_t)ms * configTICK_RATE_HZ + 999U) / 1000U;
+    QTimeEvt_armX(&storage.flash_resume, ticks != 0U ? ticks : 1U, 0U);
+    /* The callback resumes on the existing C stack. LittleFS still observes synchronous I/O. */
+    qp_io_flash_switch(&storage.flash_sp, storage.dispatch_sp);
+}
+
+static void select_with_budget(bool selected)
+{
+    storage.select_flash(selected);
+    /* Yield only between complete SPI commands with CS inactive. */
+    const uint32_t budget = platform_perf_clock_hz() / 2000U;
+    if (!selected && budget != 0U && platform_perf_cycles() - storage.slice_started >= budget) {
+        wait_for_flash(1U);
+    }
+}
+
+static QState run_work(storage_ao_t * const me)
+{
+    switch (me->work) {
+    case FLASH_MOUNT: {
+        w25q64_ops_t ops = platform_flash_resumable_ops(wait_for_flash);
+        me->select_flash = ops.select;
+        ops.select = select_with_budget;
+        me->flash_ready = w25q64_init(&me->flash, &ops);
+        me->health = me->flash_ready ? storage_init(&me->flash) : STORAGE_IO;
+        return Q_HANDLED();
+    }
+    case FLASH_CONTROLLER: return serve_controller(me, &me->input.controller);
+    case FLASH_FILESYSTEM:
+        serve_console(me, &me->input.filesystem, false);
+        return Q_HANDLED();
+    case FLASH_WRITE:
+        if (me->canceled != me->id) {
+            const storage_result_t status = storage_defect_step(&me->defect);
+            if (status == STORAGE_BUSY) {
+                QACTIVE_POST(&me->super, &write_step, me);
+                return Q_HANDLED();
+            }
+            return finish_sort(me, status == STORAGE_OK ? storage_append_sort(&me->record) : status);
+        }
+        /* A cancellation can arrive between flash-ready events. */
+        /* fall through */
+    case FLASH_CANCEL:
+        storage_defect_cancel(&me->defect);
+        return finish_sort(me, STORAGE_BUSY);
+    }
+    return Q_HANDLED();
+}
+
+static void flash_entry(void)
+{
+    storage.work_result = run_work(&storage);
+    storage.finished = true;
+    qp_io_flash_switch(&storage.flash_sp, storage.dispatch_sp);
+    Q_onError("storage_context", 1);
+}
+
+static QState resume_work(storage_ao_t * const me)
+{
+    check_stacks();
+    const uint32_t started = platform_perf_cycles();
+    me->slice_started = started;
+    qp_io_flash_switch(&me->dispatch_sp, me->flash_sp);
+    record_step(me, started);
+    check_stacks();
+    if (!me->finished) { return Q_HANDLED(); }
+    me->continuing = false;
+    if (!me->defect.open) {
+        me->canceled = 0U;
+        (void)QActive_recall(&me->super, &me->deferred);
+    }
+    return me->work_result;
+}
+
+static QState start_work(storage_ao_t * const me, flash_work_t work)
+{
+    me->work = work;
+    me->continuing = true;
+    me->finished = false;
+    me->flash_sp = qp_io_flash_context(stack + FLASH_STACK_WORDS, flash_entry);
+    return resume_work(me);
+}
+
+static void enqueue_controller(storage_ao_t *me, const qp_storage_request_evt_t *request)
+{
+    if (QActive_defer(&me->super, &me->deferred, &request->super)) { return; }
+    const qp_lease_id_t lease = request->operation == QP_STORAGE_SORT ?
+                               request->data.sort.defect.lease_id : 0U;
+    send_result(me, request->request_id, request->operation, STORAGE_BUSY, lease, NULL,
+                platform_perf_ms(), platform_perf_cycles());
+}
+
+static QState dispatch(storage_ao_t * const me, const QEvt * const event, bool writing)
+{
+    switch (event->sig) {
+    case QP_IO_FLASH_RESUME_SIG:
+        return me->continuing ? resume_work(me) : Q_HANDLED();
+    case QP_IO_START_SIG:
+        return start_work(me, FLASH_MOUNT);
+    case QP_STORAGE_REQUEST_SIG: {
+        const qp_storage_request_evt_t *request = (const qp_storage_request_evt_t *)event;
+        if (me->continuing || writing) { enqueue_controller(me, request); return Q_HANDLED(); }
+        me->input.controller = *request;
+        return start_work(me, FLASH_CONTROLLER);
+    }
+    case QP_IO_FS_REQUEST_SIG: {
+        const qp_io_fs_request_t *request = (const qp_io_fs_request_t *)event;
+        if (me->continuing || writing) {
+            serve_console(me, request, true);
+            return Q_HANDLED();
+        }
+        me->input.filesystem = *request;
+        return start_work(me, FLASH_FILESYSTEM);
+    }
+    case QP_IO_WRITE_STEP_SIG:
+        return writing && !me->continuing ? start_work(me, FLASH_WRITE) : Q_HANDLED();
+    case QP_CANCEL_SIG: {
+        const qp_request_id_t id = ((const qp_cancel_evt_t *)event)->request_id;
+        if (writing && me->id == id) {
+            if (!me->continuing) { return start_work(me, FLASH_CANCEL); }
+            me->canceled = id;
+        } else if (me->continuing && me->work == FLASH_CONTROLLER &&
+                   me->input.controller.operation == QP_STORAGE_SORT &&
+                   me->input.controller.request_id == id) {
+            me->canceled = id;
+        }
+        return Q_HANDLED();
+    }
+    default: return Q_SUPER(&QHsm_top);
+    }
+}
+
+static QState storage_ready(storage_ao_t * const me, const QEvt * const event)
+{
+    return dispatch(me, event, false);
 }
 
 static QState storage_writing(storage_ao_t * const me, const QEvt * const event)
 {
-    switch (event->sig) {
-    case Q_ENTRY_SIG:
+    if (event->sig == Q_ENTRY_SIG) {
         QACTIVE_POST(&me->super, &write_step, me);
         return Q_HANDLED();
-    case QP_IO_WRITE_STEP_SIG: {
-        const uint32_t started = platform_perf_cycles();
-        const storage_result_t status = storage_defect_step(&me->defect);
-        if (status == STORAGE_BUSY) {
-            record_step(me, started);
-            QACTIVE_POST(&me->super, &write_step, me);
-            return Q_HANDLED();
-        }
-        const storage_result_t finished = status == STORAGE_OK ? storage_append_sort(&me->record) : status;
-        record_step(me, started);
-        return finish_sort(me, finished);
     }
-    case QP_CANCEL_SIG:
-        if (((const qp_cancel_evt_t *)event)->request_id == me->id) {
-            storage_defect_cancel(&me->defect);
-            return finish_sort(me, STORAGE_BUSY);
-        }
-        return Q_HANDLED();
-    case QP_STORAGE_REQUEST_SIG: {
-        const qp_storage_request_evt_t *request = (const qp_storage_request_evt_t *)event;
-        const qp_lease_id_t lease = request->operation == QP_STORAGE_SORT ?
-                                    request->data.sort.defect.lease_id : 0U;
-        send_result(me, request->request_id, request->operation, STORAGE_BUSY, lease, NULL,
-                    platform_perf_ms(), platform_perf_cycles());
-        return Q_HANDLED();
-    }
-    case QP_IO_FS_REQUEST_SIG:
-        serve_console(me, (const qp_io_fs_request_t *)event, true);
-        return Q_HANDLED();
-    default: return Q_SUPER(&QHsm_top);
-    }
+    return dispatch(me, event, true);
 }
 
 static QState storage_initial(storage_ao_t * const me, const QEvt * const event)
@@ -293,6 +424,12 @@ void qp_io_storage_start(QActive *controller)
     storage.controller = controller;
     storage.health = STORAGE_NOT_MOUNTED;
     QActive_ctor(&storage.super, Q_STATE_CAST(&storage_initial));
+    QTimeEvt_ctorX(&storage.flash_resume, &storage.super, QP_IO_FLASH_RESUME_SIG, 0U);
+    QEQueue_init(&storage.deferred, deferred_queue, Q_DIM(deferred_queue));
     qp_io_start_ao(&storage.super, "LittleFS", STORAGE_PRIORITY, queue, Q_DIM(queue), stack, sizeof(stack));
+    for (size_t i = 0U; i < FLASH_GUARD_WORDS; ++i) {
+        stack[FLASH_STACK_WORDS + i] = UINT32_C(0x51a7d35c);
+        stack[FLASH_BOTTOM_GUARD + i] = UINT32_C(0x51a7d35c);
+    }
     QACTIVE_POST(&storage.super, &start, NULL);
 }

@@ -7,10 +7,9 @@
 
 #define SPI_CHUNK_SIZE  64U
 #define SPI_TIMEOUT_MS  100U
+#define SPI_RESUMABLE_TIMEOUT_MS  2U
 
-static bool platform_flash_transfer(const uint8_t *tx,
-                                     uint8_t *rx,
-                                     size_t length)
+static bool transfer(const uint8_t *tx, uint8_t *rx, size_t length, uint32_t timeout_ms)
 {
     uint8_t tx_buffer[SPI_CHUNK_SIZE];
     uint8_t rx_buffer[SPI_CHUNK_SIZE];
@@ -34,7 +33,7 @@ static bool platform_flash_transfer(const uint8_t *tx,
                                     tx_buffer,
                                     rx_buffer,
                                     chunk,
-                                    SPI_TIMEOUT_MS) != HAL_OK)
+                                    timeout_ms) != HAL_OK)
         {
             return false;
         }
@@ -54,6 +53,16 @@ static bool platform_flash_transfer(const uint8_t *tx,
     }
 
     return true;
+}
+
+static bool platform_flash_transfer(const uint8_t *tx, uint8_t *rx, size_t length)
+{
+    return transfer(tx, rx, length, SPI_TIMEOUT_MS);
+}
+
+static bool platform_flash_resumable_transfer(const uint8_t *tx, uint8_t *rx, size_t length)
+{
+    return transfer(tx, rx, length, SPI_RESUMABLE_TIMEOUT_MS);
 }
 
 static void platform_flash_select(bool selected)
@@ -85,4 +94,14 @@ static const w25q64_ops_t flash_ops = {
 const w25q64_ops_t *platform_flash_get_ops(void)
 {
     return &flash_ops;
+}
+
+w25q64_ops_t platform_flash_resumable_ops(void (*wait_ms)(uint32_t))
+{
+    return (w25q64_ops_t){
+        .transfer = platform_flash_resumable_transfer,
+        .select = platform_flash_select,
+        .get_time_ms = platform_flash_get_time_ms,
+        .delay_ms = wait_ms
+    };
 }

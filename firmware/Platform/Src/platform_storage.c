@@ -124,6 +124,19 @@ storage_result_t platform_storage_format_unmounted(void)
 bool platform_storage_mounted(void) { return mounted; }
 bool platform_storage_read_only(void) { return read_only; }
 
+storage_result_t platform_storage_free_blocks(uint32_t *blocks)
+{
+    if (blocks == NULL) { return STORAGE_INVALID; }
+    *blocks = 0U;
+    if (!mounted) { return STORAGE_NOT_MOUNTED; }
+    if (file_open || dir_open) { return STORAGE_BUSY; }
+    if (read_only) { return STORAGE_READ_ONLY; }
+    const lfs_ssize_t used = lfs_fs_size(&fs);
+    if (used < 0) { return result((int)used); }
+    if ((uint32_t)used < device.block_count) { *blocks = device.block_count - (uint32_t)used; }
+    return STORAGE_OK;
+}
+
 storage_result_t platform_storage_probe_erased(uint32_t *cursor, bool *erased)
 {
     if (!configured || cursor == NULL || erased == NULL ||

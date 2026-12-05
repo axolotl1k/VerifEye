@@ -43,15 +43,32 @@ stateDiagram-v2
     storage_writing --> storage_writing: QP_IO_WRITE_STEP_SIG / write up to 256 bytes
     storage_writing --> storage_ready: QP_IO_WRITE_STEP_SIG / publish and log, or report error
     storage_writing --> storage_ready: QP_CANCEL_SIG / cancel matching request and release frame
+    storage_ready --> storage_ready: QP_IO_FLASH_RESUME_SIG / continue suspended LittleFS call
+    storage_writing --> storage_writing: QP_IO_FLASH_RESUME_SIG / continue suspended write step
 ```
 
-Storage owns the flash and LittleFS handles. A file stream passes its offset
-in each request, so it can close the read handle before yielding. While the
-pending defect file is open, file commands receive `BUSY`; Console retries
-stream reads at the same offset. Only the terminal sort reply releases the
-Storage reader's lease. Settings retain the Lab 4 on-disk format and
-temporary-file replacement. The mount step leaves an unreadable volume
-unformatted.
+Storage owns the flash and LittleFS handles. Each stream request carries its
+offset and closes its read handle before returning. Storage defers Controller
+requests while a LittleFS call is suspended or the pending defect file is
+open. File commands receive `BUSY` during that interval. Console retries
+stream reads at the same offset. The terminal sort reply releases the storage
+reader's lease. Atomic settings replacement and failure reporting use the
+existing Lab 4 media format.
+
+LittleFS calls run on the lower segment of the Storage task's own static
+stack. The W25Q64 ready callback arms a one-shot time event and saves that
+continuation. Storage returns to its normal event queue. The timer resumes
+the saved call on the same task. A time-budget check can also yield after a
+complete SPI command. The block device returns success to LittleFS once the
+flash reports that the command has completed. Short SPI transfers still use
+HAL polling with a 2 ms timeout for this profile.
+
+After a successful removal or an explicit format following `NO_SPACE`,
+Storage estimates free blocks with `lfs_fs_size` and reserves enough blocks
+for a QVGA frame plus metadata. If that estimate passes, Storage sends
+`QP_STORAGE_HEALTH_SIG`. The Controller clears its cached storage error,
+finishes the pending fault log and waits for Trigger under the same safe beam
+and mechanism conditions used for other fault acknowledgements.
 
 ## Verification and limits
 
@@ -59,15 +76,17 @@ unformatted.
   test Controller. The USART3 banner identifies this profile. It keeps the
   motor off and does not perform inspection. The regular `make build` stays
   available for Lab 4.
-- The integrated target must replace both of the control branch's RAM peers.
-  Verify `echo`, `status`, binary `cat`, `qstat`, settings after reset, and
-  STOP during a REJECT write on the board.
-- The current LittleFS block-device callbacks are synchronous and can wait
-  for the W25Q64 to finish one physical operation. The QP write steps bound
-  the application chunk, not the internal erase or sync time. The
-  `STORAGE step_max_cycles` field in `qstat` measures that path, including
-  higher-priority preemption. This path still needs an asynchronous
-  filesystem/flash integration for strict nonblocking RTC compliance.
-- Storage clears its local `NO_SPACE` condition after a successful removal.
-  The integrated Controller needs a health update or an explicit recovery
-  handshake before it can leave that storage fault.
+- `make build-qpc-integrated` uses the live Controller and both production
+  I/O active objects. Verify `echo`, `status`, binary `cat`, `qstat`,
+  settings after reset, and STOP during a REJECT write on the board.
+- Use `qstat` and its `STORAGE step_max_cycles` field during a REJECT write,
+  filesystem sync and fault handling. It measures execution slices, including
+  higher-priority preemption, and excludes the intervals between resume
+  events. Record stack usage and relay response on the actual board.
+- To verify recovery, fill flash, confirm `ERR_STORAGE`, and remove enough
+  saved frames. Verify that an insufficient deletion leaves `NO_SPACE`.
+  After recovery, verify that the relay waits for Trigger and that the next
+  REJECT creates a valid image and CSV row.
+- `tools/test_qp_flash_context.py` takes the compiled `qp_io_bsp.o` and uses
+  Unicorn to exercise Cortex-M7 thread-mode PSP switches and their
+  callee-saved core and VFP registers.

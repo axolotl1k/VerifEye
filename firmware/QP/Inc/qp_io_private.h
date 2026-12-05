@@ -10,7 +10,8 @@ enum {
     QP_IO_TIMER_SIG,
     QP_IO_FS_REQUEST_SIG,
     QP_IO_FS_REPLY_SIG,
-    QP_IO_WRITE_STEP_SIG
+    QP_IO_WRITE_STEP_SIG,
+    QP_IO_FLASH_RESUME_SIG
 };
 
 typedef enum {
@@ -49,5 +50,9 @@ void qp_io_storage_start(QActive *controller);
 void qp_io_uart_start(void);
 void qp_io_start_ao(QActive *ao, const char *name, uint8_t priority,
                     QEvtPtr *queue, uint16_t capacity, StackType_t *stack, size_t stack_bytes);
+
+/* A private continuation on the same Cortex-M7 task stack. No RTOS task is created. */
+StackType_t *qp_io_flash_context(StackType_t *top, void (*entry)(void));
+void qp_io_flash_switch(StackType_t **suspended, StackType_t *resume);
 
 #endif
