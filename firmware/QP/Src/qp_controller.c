@@ -168,14 +168,22 @@ static void accept_motor(controller_t *me, const qp_motor_state_evt_t *report)
 static bool send_camera(controller_t *me, qp_camera_op_t op, qp_lease_id_t lease)
 {
     if (me->camera_id != 0U) { return false; }
-    qp_camera_request_evt_t *request = Q_NEW(qp_camera_request_evt_t, QP_CAMERA_REQUEST_SIG);
-    me->camera_id = request_id(me);
-    me->camera_op = op;
-    me->camera_deadline = platform_perf_ms() + CAMERA_OPERATION_LIMIT_MS;
-    request->request_id = me->camera_id;
+    qp_camera_request_evt_t *request = Q_NEW_X(qp_camera_request_evt_t, 1U, QP_CAMERA_REQUEST_SIG);
+    if (request == NULL) {
+        qp_diag_count_drop(&me->super);
+        return false;
+    }
+    const qp_request_id_t id = request_id(me);
+    request->request_id = id;
     request->operation = op;
     request->lease_id = lease;
-    QACTIVE_POST(qp_camera_ao, &request->super, me);
+    if (!QACTIVE_POST_X(qp_camera_ao, &request->super, 0U, me)) {
+        qp_diag_count_drop(qp_camera_ao);
+        return false;
+    }
+    me->camera_id = id;
+    me->camera_op = op;
+    me->camera_deadline = platform_perf_ms() + CAMERA_OPERATION_LIMIT_MS;
     return true;
 }
 
@@ -190,9 +198,15 @@ static void release_frame(controller_t *me)
 static void cancel_camera(controller_t *me)
 {
     if (me->camera_id == 0U || me->camera_op == QP_CAMERA_RELEASE) { return; }
-    qp_cancel_evt_t *cancel = Q_NEW(qp_cancel_evt_t, QP_CANCEL_SIG);
+    qp_cancel_evt_t *cancel = Q_NEW_X(qp_cancel_evt_t, 1U, QP_CANCEL_SIG);
+    if (cancel == NULL) {
+        qp_diag_count_drop(&me->super);
+        return;
+    }
     cancel->request_id = me->camera_id;
-    QACTIVE_POST(qp_camera_ao, &cancel->super, me);
+    if (!QACTIVE_POST_X(qp_camera_ao, &cancel->super, 0U, me)) {
+        qp_diag_count_drop(qp_camera_ao);
+    }
 }
 
 static bool camera_matches(controller_t *me, const qp_camera_reply_evt_t *reply)
@@ -224,22 +238,30 @@ static bool send_storage(controller_t *me, qp_storage_op_t op, const inspection_
                          const qp_frame_view_t *defect)
 {
     if (me->storage == NULL || me->storage_id != 0U) { return false; }
-    qp_storage_request_evt_t *request = Q_NEW(qp_storage_request_evt_t, QP_STORAGE_REQUEST_SIG);
-    me->storage_id = request_id(me);
-    me->storage_op = op;
-    request->request_id = me->storage_id;
+    qp_storage_request_evt_t *request = Q_NEW_X(qp_storage_request_evt_t, 1U, QP_STORAGE_REQUEST_SIG);
+    if (request == NULL) {
+        qp_diag_count_drop(&me->super);
+        return false;
+    }
+    const qp_request_id_t id = request_id(me);
+    request->request_id = id;
     request->operation = op;
     if (op == QP_STORAGE_SORT) {
         request->data.sort.record = *record;
         request->data.sort.defect = defect == NULL ? (qp_frame_view_t){0} : *defect;
-        if (defect != NULL) {
-            me->loan = LEND_STORAGE;
-            me->loan_id = me->storage_id;
-        }
     } else if (op == QP_STORAGE_SAVE_SETTINGS || op == QP_STORAGE_LOAD_SETTINGS) {
         request->data.settings = me->config;
     }
-    QACTIVE_POST(me->storage, &request->super, me);
+    if (!QACTIVE_POST_X(me->storage, &request->super, 0U, me)) {
+        qp_diag_count_drop(me->storage);
+        return false;
+    }
+    me->storage_id = id;
+    me->storage_op = op;
+    if (defect != NULL) {
+        me->loan = LEND_STORAGE;
+        me->loan_id = id;
+    }
     return true;
 }
 
@@ -785,6 +807,7 @@ static QState progress_sort(controller_t * const me)
     if (me->camera_id != 0U && me->camera_op == QP_CAMERA_RELEASE && reached(now, me->camera_deadline)) {
         return fail(me, INS_ERR_RELEASE);
     }
+    release_frame(me);
     if (!me->logged && elapsed >= me->config.storage_timeout_ms) { return fail(me, INS_ERR_STORAGE); }
     if (me->gate_displaced &&
         (elapsed >= me->config.jam_timeout_ms && (!me->beam_known || me->blocked || me->beam_paused))) {
@@ -909,7 +932,11 @@ static QState ctrl_snapshot(controller_t * const me, const QEvt * const event)
             me->snap_id = 0U;
             cancel_camera(me);
         }
-        return me->loan == LEND_CONSOLE ? fail(me, INS_ERR_RELEASE) : Q_HANDLED();
+        if (me->loan == LEND_CONSOLE || (me->camera_id != 0U && me->camera_op == QP_CAMERA_RELEASE)) {
+            return fail(me, INS_ERR_RELEASE);
+        }
+        if (me->frame.lease_id != 0U) { release_frame(me); }
+        return Q_HANDLED();
     case QP_CAMERA_REPLY_SIG: {
         const qp_camera_reply_evt_t *reply = (const qp_camera_reply_evt_t *)event;
         if (!camera_matches(me, reply)) { return Q_HANDLED(); }
@@ -952,8 +979,7 @@ static void fault_progress(controller_t *me)
     if (me->storage_id != 0U || !me->storage_loaded) { return; }
     if (!me->remount_tried && (me->storage_status == STORAGE_IO || me->storage_status == STORAGE_CORRUPT ||
         me->storage_status == STORAGE_READ_ONLY)) {
-        me->remount_tried = true;
-        (void)send_storage(me, QP_STORAGE_REMOUNT, NULL, NULL);
+        me->remount_tried = send_storage(me, QP_STORAGE_REMOUNT, NULL, NULL);
     } else if (me->fault_log_pending && storage_available(me) && resources_quiet(me)) {
         inspection_record_t failure = me->record;
         failure.outcome = INS_ERROR;
@@ -1018,6 +1044,9 @@ static QState ctrl_fault(controller_t * const me, const QEvt * const event)
             me->fault_log_active = false;
             fault_progress(me);
         }
+        return Q_HANDLED();
+    case QP_CTRL_SENSOR_WATCH_SIG:
+        fault_progress(me);
         return Q_HANDLED();
     case QP_FRAME_CONSUMED_SIG:
         (void)consume_frame(me, (const qp_frame_consumed_evt_t *)event);

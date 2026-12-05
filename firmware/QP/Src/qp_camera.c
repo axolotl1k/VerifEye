@@ -8,12 +8,12 @@
 
 enum {
     CAMERA_PRIORITY = 1U, CAMERA_QUEUE_LENGTH = 12U, CAMERA_STACK_WORDS = 1280U,
-    CAMERA_CONFIG_IO_MS = 10U, CAMERA_CHECK_ROWS = 8U
+    CAMERA_CONFIG_IO_MS = 10U, CAMERA_CHECK_ROWS = 8U, CAMERA_SETTLE_CHECKS = 4U
 };
 
 typedef struct {
     QActive super;
-    QTimeEvt timeout;
+    QTimeEvt timeout, stabilize;
     QActive *controller;
     qp_request_id_t request;
     qp_camera_op_t operation;
@@ -22,6 +22,7 @@ typedef struct {
     ov5640_config_step_t setting;
     size_t config_index;
     uint16_t check_row;
+    uint8_t settle_checks;
     uint32_t started_ms, wait_ms, bus_generation;
     bool camera_ready, inference_ready, bus_pending;
 } qp_camera_t;
@@ -217,13 +218,26 @@ static QState camera_checking(qp_camera_t * const me, const QEvt * const event)
 static QState camera_capturing(qp_camera_t * const me, const QEvt * const event)
 {
     switch (event->sig) {
+    case Q_EXIT_SIG:
+        (void)QTimeEvt_disarm(&me->stabilize);
+        return Q_HANDLED();
     case QP_CAM_IRQ_SIG:
+    case QP_CAM_STABILIZE_SIG:
     case QP_CAM_TIMEOUT_SIG: {
         if (event->sig == QP_CAM_TIMEOUT_SIG && !deadline_reached(me)) { return Q_HANDLED(); }
         camera_service_process();
         const ve_result_t result = camera_frame_get(&me->buffer);
         if (result == VE_NOT_READY) {
-            if (event->sig == QP_CAM_IRQ_SIG) { return Q_HANDLED(); }
+            if (event->sig != QP_CAM_TIMEOUT_SIG) {
+                platform_camera_report_t report;
+                platform_camera_capture_poll(&report);
+                const uint32_t complete = PLATFORM_CAMERA_FRAME_END | PLATFORM_CAMERA_DMA_DONE;
+                if ((report.events & complete) == complete && me->settle_checks < CAMERA_SETTLE_CHECKS) {
+                    ++me->settle_checks;
+                    (void)QTimeEvt_rearm(&me->stabilize, qp_board_ticks(1U));
+                }
+                return Q_HANDLED();
+            }
             camera_capture_cancel();
             reply_current(me, QP_RESULT_TIMEOUT);
             return Q_TRAN(&camera_available);
@@ -336,6 +350,7 @@ static QState camera_available(qp_camera_t * const me, const QEvt * const event)
         } else if (me->operation == QP_CAMERA_CAPTURE && me->camera_ready) {
             const ve_result_t result = camera_capture_request();
             if (result == VE_OK) {
+                me->settle_checks = 0U;
                 wait_for(me, CAMERA_CAPTURE_TIMEOUT_MS + 1U);
                 return Q_TRAN(&camera_capturing);
             }
@@ -375,6 +390,7 @@ void qp_camera_start(QActive *controller)
     qp_board_camera_boot(camera.camera_ready, camera.inference_ready, g_camera_debug.sensor_error);
     QActive_ctor(&camera.super, Q_STATE_CAST(&camera_initial));
     QTimeEvt_ctorX(&camera.timeout, &camera.super, QP_CAM_TIMEOUT_SIG, 0U);
+    QTimeEvt_ctorX(&camera.stabilize, &camera.super, QP_CAM_STABILIZE_SIG, 0U);
     qp_board_start_ao(&camera.super, "Camera", CAMERA_PRIORITY, queue, Q_DIM(queue), stack, sizeof(stack));
     QACTIVE_POST(&camera.super, &start, NULL);
 }

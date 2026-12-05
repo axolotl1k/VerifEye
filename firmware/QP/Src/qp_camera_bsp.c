@@ -7,7 +7,7 @@
 
 static volatile uint32_t sccb_generation;
 static uint8_t sccb_value;
-static bool camera_enabled;
+static volatile bool camera_enabled;
 static const QEvt camera_irq = QEVT_INITIALIZER(QP_CAM_IRQ_SIG);
 
 void qp_board_camera_enable(void)
