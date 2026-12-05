@@ -102,7 +102,8 @@ void qp_board_start(void)
     QActive_psInit(subscribers, Q_DIM(subscribers));
     qp_diag_init_pool();
 #ifdef VERIFEYE_QPC_CONTROL_TEST
-    qp_controller_start(NULL, NULL);
+    qp_test_peers_start();
+    qp_controller_start(qp_test_console_ao, qp_test_storage_ao);
     qp_safety_start(qp_controller_ao);
     qp_camera_start(qp_controller_ao);
 #else

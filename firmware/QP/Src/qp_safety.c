@@ -140,6 +140,9 @@ static QState safety_active(safety_t * const me, const QEvt * const event)
         }
         qp_board_enable_buttons();
         break;
+    case QP_SAFETY_PROBE_SIG:
+        qp_board_trace_probe(((const qp_stop_probe_evt_t *)event)->sent_cycles);
+        break;
     case QP_BUTTON_EDGE_SIG: {
         const qp_button_edge_evt_t *edge = (const qp_button_edge_evt_t *)event;
         if (edge->mode) { qp_board_trace_mode(edge->edge_cycles); }

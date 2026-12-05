@@ -28,6 +28,20 @@ void qp_board_trace_mode(uint32_t edge_cycles)
     if (elapsed <= INT32_MAX) { freertos_record_timing(RTOS_MODE_ISR_TO_TASK, elapsed); }
 }
 
+void freertos_probe_context_switch(void)
+{
+    for (unsigned i = 0U; i < 16U; ++i) {
+        qp_stop_probe_evt_t *probe = Q_NEW(qp_stop_probe_evt_t, QP_SAFETY_PROBE_SIG);
+        probe->sent_cycles = platform_perf_cycles();
+        QACTIVE_POST(qp_safety_ao, &probe->super, NULL);
+    }
+}
+
+void qp_board_trace_probe(uint32_t sent_cycles)
+{
+    freertos_record_timing(RTOS_NOTIFY_SWITCH, platform_perf_cycles() - sent_cycles);
+}
+
 static void post_edge(bool mode, uint32_t at_ms, uint32_t at_cycles, BaseType_t *woken)
 {
     const uint16_t pin = mode ? BTN_MODE_Pin : BTN_TRIG_Pin;

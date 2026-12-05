@@ -28,6 +28,7 @@ $(error LAB5_QPC_CONTROL_TEST requires INFERENCE_LIVE=1)
 endif
 override BUILD_DIR := build/lab5-qpc-control-test
 override TARGET := firmware-qpc-control-test
+OWN_C_SOURCES += TestSupport/qp_control_peers.c TestSupport/qp_control_uart_bsp.c
 C_DEFS += -DVERIFEYE_QPC_CONTROL_TEST
 else
 ifneq ($(INFERENCE_LIVE),0)

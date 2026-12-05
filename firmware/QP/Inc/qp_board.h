@@ -22,6 +22,7 @@ void qp_board_enable_buttons(void);
 bool qp_board_button_pressed(bool mode);
 void qp_board_trace_stop(void);
 void qp_board_trace_mode(uint32_t edge_cycles);
+void qp_board_trace_probe(uint32_t sent_cycles);
 
 extern QActive * const qp_camera_ao;
 void qp_camera_start(QActive *controller);
@@ -35,6 +36,9 @@ extern QActive * const qp_controller_ao;
 void qp_controller_start(QActive *console, QActive *storage);
 void qp_board_control_fault(void);
 
+extern QActive * const qp_test_console_ao, * const qp_test_storage_ao;
+void qp_test_peers_start(void);
+void qp_board_test_uart_enable(void);
 void qp_board_button_irq(void);
 
 #endif
