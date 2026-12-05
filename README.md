@@ -14,6 +14,8 @@ make monitor PORT=COM3
 
 Для Windows утиліти можна встановити через `scripts/setup-windows.ps1`. Для команд у `make monitor` вкажи COM-порт FT232RL (USART2). Стартовий звіт і діагностику можна читати окремо через ST-LINK Virtual COM Port (USART3). Обидва порти працюють на 115200 бод, 8N1.
 
+На Windows `make build` тримає проміжні файли в кеші Docker і збирає у 8 потоків. Кількість можна змінити через `make build BUILD_JOBS=4`. `make clean` очищає вихідну папку і кеш прошивки.
+
 ## FreeRTOS у ЛР4
 
 На тегу `lab4` команда `make build` збирає прошивку з [FreeRTOS Kernel V11.2.0](firmware/Middlewares/FreeRTOS/README.md) і портом GCC для Cortex-M7. Код запуску задач лежить у `firmware/RTOS`. Задача `ADC` зчитує фоторезистор кожні 2 мс. Задача `VerifEye` приймає останню вибірку, виконує прикладну логіку й після кожного проходу блокується на один тік. Перший запуск задачі позначається рядком `RTOS READY` на USART3.
@@ -28,7 +30,7 @@ SysTick задає тік FreeRTOS на 1 кГц. `HAL_GetTick()` і тайм-а
 
 ## Консоль LittleFS
 
-Запусти `make monitor PORT=COM3` або відкрий COM-порт FT232RL у PuTTY на 115200 бод, 8N1. У терміналі плати виконай `help` для списку команд.
+Запусти `make monitor PORT=COM3` або відкрий COM-порт FT232RL у PuTTY на 115200 бод, 8N1. У терміналі плати виконай `help` для списку команд. У `make monitor` стрілки ↑ і ↓ гортають історію поточного сеансу, Enter надсилає команду, а Ctrl+] закриває порт. Для монітора потрібен `pyserial`.
 
 ```text
 ls

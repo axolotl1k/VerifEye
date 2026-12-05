@@ -3,6 +3,7 @@
 #include "measurements.h"
 #include "platform_perf.h"
 #include "qp_diagnostics.h"
+#include "servo.h"
 #include "storage.h"
 
 #include <inttypes.h>
@@ -27,12 +28,11 @@ typedef struct {
     qp_frame_view_t frame;
     unsigned columns, rows, row;
     uint32_t requested_ms, received_cycles, command_cycles, offset, tx_ms, stream_wait_ms;
-    bool timed, format_armed, had_entry, line_start, guard_format, guard_gate, retry_stream;
+    bool timed, format_armed, had_entry, line_start, guard_format, retry_stream;
     bool retry_due;
-    uint16_t requested_angle;
     char cwd[STORAGE_PATH_CAPACITY], path[STORAGE_PATH_CAPACITY];
     char label[32];
-    uint8_t tx[896];
+    uint8_t tx[1120];
     size_t tx_size;
     after_tx_t after;
 } console_ao_t;
@@ -476,13 +476,18 @@ static bool command_fields(console_ao_t *me, const char *name, char *args,
         output(me, "%s", tune_usage);
         return false;
     } else if (strcmp(name, "gate") == 0) {
-        if (!number(word(&args), 180U, &value) || *args != '\0') {
-            output(me, "Usage: gate <angle>\r\n");
+        const char *position = word(&args);
+        const bool on = strcmp(position, "on") == 0;
+        const bool off = strcmp(position, "off") == 0;
+        bool parsed = true;
+        if (on || off) { value = on ? INS_GATE_ON_DEG : INS_GATE_OFF_DEG; }
+        else { parsed = number(position, SERVO_MAX_ANGLE_DEG, &value); }
+        if (!parsed || *args != '\0') {
+            output(me, "Usage: gate <%u..%u|on|off>\r\n", SERVO_MIN_ANGLE_DEG, SERVO_MAX_ANGLE_DEG);
             return false;
         }
-        me->requested_angle = (uint16_t)value;
-        me->guard_gate = true;
-        request->command = QP_CMD_TUNE_GET;
+        request->command = QP_CMD_GATE;
+        request->args.gate_angle = (uint16_t)value;
         return true;
     } else if (strcmp(name, "light") == 0) {
         const char *level = word(&args);
@@ -526,7 +531,7 @@ static void command_measure(console_ao_t *me, char *args)
 static QState dispatch(console_ao_t * const me, char *args)
 {
     const bool armed = me->format_armed;
-    me->format_armed = me->guard_format = me->guard_gate = me->retry_stream = false;
+    me->format_armed = me->guard_format = me->retry_stream = false;
     me->retry_due = false;
     me->tx_size = me->offset = 0U;
     const char *name = word(&args);
@@ -537,12 +542,29 @@ static QState dispatch(console_ao_t * const me, char *args)
     if (strcmp(name, "echo") == 0) { output(me, "%s\r\n", args); }
     else if (strcmp(name, "pwd") == 0 && *args == '\0') { output(me, "%s\r\n", me->cwd); }
     else if (strcmp(name, "help") == 0 && *args == '\0') {
-        output(me, "help | status | pwd | cd [dir] | ls [dir] | cat <file> | mkdir <dir>\r\n"
-               "write <file> <text> | append <file> <text> | mv <file> <new-path>\r\n"
-               "rm confirm <file> | rmdir confirm <empty-directory> | format\r\n"
-               "storage test | gate <angle> | snap | stats [reset] | echo [text] | light <0..100|on|off>\r\n"
-               "marker <0..15|off> | measure start <S1|S2|S3> | measure stop | tasks | stack | qstat\r\n%s",
-               tune_usage);
+        output(me, "\r\nVerifEye Console\r\n"
+               "\r\n[ Inspection ]\r\n"
+               "  status    Inspection and storage state\r\n"
+               "  snap      Camera preview\r\n"
+               "  gate <%u..%u|on|off>   light <0..100|on|off>\r\n"
+               "  marker <0..15|off>\r\n"
+               "\r\n[ LittleFS ]\r\n"
+               "  pwd   cd [dir]   ls [dir]   cat <file>\r\n"
+               "  mkdir <dir>   mv <path> <new-path>\r\n"
+               "  write <file> <text>   append <file> <text>\r\n"
+               "  rm confirm <file>   rmdir confirm <empty-dir>\r\n"
+               "  storage test   format (then format confirm)\r\n"
+               "\r\n[ Diagnostics ]\r\n"
+               "  stats [reset]   tasks   stack   qstat\r\n"
+               "  measure start <S1|S2|S3>   measure stop\r\n"
+               "  help   echo [text]\r\n"
+               "\r\n[ Tuning ]\r\n"
+               "  tune   tune save\r\n"
+               "  tune angles <pass> <reject> <idle>\r\n"
+               "  tune beam <block> <clear> [high|low]\r\n"
+               "  tune <gate_hold|motor_settle|motor_release|light_settle> <ms>\r\n"
+               "  tune <jam_timeout|beam_confirm> <ms>   tune jam_retry <0|1>\r\n\r\n",
+               SERVO_MIN_ANGLE_DEG, SERVO_MAX_ANGLE_DEG);
     } else if (strcmp(name, "measure") == 0) { command_measure(me, args); }
     else if ((strcmp(name, "tasks") == 0 || strcmp(name, "stack") == 0) && *args == '\0') {
         const char *result = measurements_active() ? "finish measurement first" :
@@ -604,25 +626,7 @@ static QState command_reply(console_ao_t * const me, const qp_command_reply_evt_
         }
         break;
     }
-    case QP_CMD_TUNE_GET:
-        if (me->guard_gate) {
-            me->guard_gate = false;
-            const inspection_config_t *c = &reply->data.tuning;
-            unsigned low = c->pass_angle, high = c->pass_angle;
-            const unsigned others[] = {c->reject_angle, c->neutral_angle};
-            for (size_t i = 0U; i < Q_DIM(others); ++i) {
-                if (others[i] < low) { low = others[i]; }
-                if (others[i] > high) { high = others[i]; }
-            }
-            if (me->requested_angle < low || me->requested_angle > high) {
-                output(me, "Usage: gate <%u..%u>\r\n", low, high);
-                break;
-            }
-            return send_command(me, &(qp_command_request_evt_t){
-                .command = QP_CMD_GATE, .args.gate_angle = me->requested_angle});
-        }
-        print_tune(me, &reply->data.tuning);
-        break;
+    case QP_CMD_TUNE_GET: print_tune(me, &reply->data.tuning); break;
     case QP_CMD_TUNE_SET: print_tune(me, &reply->data.tuning); break;
     case QP_CMD_TUNE_SAVE: output(me, "tune save: OK\r\n"); break;
     case QP_CMD_SNAP: return start_snapshot(me, reply);

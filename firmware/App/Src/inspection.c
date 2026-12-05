@@ -246,7 +246,7 @@ inspection_config_t inspection_defaults(bool synthetic, bool live_camera)
     return (inspection_config_t){
         .block_threshold = 3000U, .clear_threshold = 2200U,
         .allowed_markers = synthetic ? 1U : 0U,
-        .pass_angle = 90U, .reject_angle = 45U, .neutral_angle = 90U,
+        .pass_angle = INS_GATE_OFF_DEG, .reject_angle = INS_GATE_ON_DEG, .neutral_angle = INS_GATE_OFF_DEG,
         .score_scale = 1000U, .settle_ms = 100U, .gate_hold_ms = 300U,
         .motor_settle_ms = 100U, .motor_release_ms = 300U, .jam_timeout_ms = 2500U,
         .jam_retry_enabled = true, .beam_confirm_ms = 40U,
@@ -288,9 +288,9 @@ bool inspection_motion_config_valid(const inspection_config_t *config)
            config->beam_confirm_ms <= 1000U &&
            config->gate_hold_ms < config->jam_timeout_ms &&
            config->motor_release_ms < config->jam_timeout_ms - config->gate_hold_ms &&
-           config->pass_angle >= 45U && config->pass_angle <= 135U &&
-           config->reject_angle >= 45U && config->reject_angle <= 135U &&
-           config->neutral_angle >= 45U && config->neutral_angle <= 135U &&
+           config->pass_angle >= 20U && config->pass_angle <= 135U &&
+           config->reject_angle >= 20U && config->reject_angle <= 135U &&
+           config->neutral_angle >= 20U && config->neutral_angle <= 135U &&
            config->pass_angle != config->reject_angle;
 }
 

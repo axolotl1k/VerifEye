@@ -24,7 +24,8 @@ static storage_result_t finish_write(storage_result_t status)
 }
 
 #define SETTINGS_MAGIC 0x5645U
-#define SETTINGS_VERSION 1U
+#define SETTINGS_LEGACY_VERSION 1U
+#define SETTINGS_VERSION 2U
 
 typedef struct {
     uint16_t magic, version;
@@ -48,7 +49,8 @@ storage_result_t storage_load_settings(inspection_config_t *config)
 
     saved_settings_t saved;
     memcpy(&saved, bytes, sizeof(saved));
-    if (saved.magic != SETTINGS_MAGIC || saved.version != SETTINGS_VERSION ||
+    const bool legacy = saved.version == SETTINGS_LEGACY_VERSION;
+    if (saved.magic != SETTINGS_MAGIC || (!legacy && saved.version != SETTINGS_VERSION) ||
         saved.blocked_when_low > 1U || saved.jam_retry > 1U)
     {
         return STORAGE_INVALID;
@@ -58,9 +60,9 @@ storage_result_t storage_load_settings(inspection_config_t *config)
     config->clear_threshold = saved.clear_threshold;
     config->blocked_when_low = saved.blocked_when_low != 0U;
     config->allowed_markers = saved.allowed_markers;
-    config->pass_angle = saved.pass_angle;
-    config->reject_angle = saved.reject_angle;
-    config->neutral_angle = saved.neutral_angle;
+    config->pass_angle = legacy ? INS_GATE_OFF_DEG : saved.pass_angle;
+    config->reject_angle = legacy ? INS_GATE_ON_DEG : saved.reject_angle;
+    config->neutral_angle = legacy ? INS_GATE_OFF_DEG : saved.neutral_angle;
     config->gate_hold_ms = saved.gate_hold_ms;
     config->motor_settle_ms = saved.motor_settle_ms;
     config->motor_release_ms = saved.motor_release_ms;

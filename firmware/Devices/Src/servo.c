@@ -6,9 +6,6 @@
 #define SERVO_MAX_PULSE_US 2500U
 #define SERVO_ANGLE_SCALE  180U
 
-#define SERVO_MIN_ANGLE_DEG 45U
-#define SERVO_MAX_ANGLE_DEG 135U
-
 bool servo_init(servo_t *servo, servo_set_pulse_fn set_pulse)
 {
     if (servo == NULL || set_pulse == NULL)
@@ -25,7 +22,6 @@ bool servo_set_angle(servo_t *servo, uint16_t angle_deg)
 {
     if (servo == NULL ||
         servo->set_pulse == NULL ||
-        angle_deg < SERVO_MIN_ANGLE_DEG ||
         angle_deg > SERVO_MAX_ANGLE_DEG)
     {
         return false;

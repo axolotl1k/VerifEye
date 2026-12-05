@@ -23,6 +23,7 @@ typedef enum {
 
 typedef enum { INS_LED_IDLE, INS_LED_BUSY, INS_LED_PASS, INS_LED_REJECT, INS_LED_FAULT } inspection_led_t;
 typedef enum { INS_PASS, INS_REJECT, INS_ERROR } inspection_outcome_t;
+enum { INS_GATE_ON_DEG = 20U, INS_GATE_OFF_DEG = 80U };
 typedef enum { INS_RGB565_LE, INS_PIXEL_UNSUPPORTED } inspection_pixel_format_t;
 
 typedef struct {

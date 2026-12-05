@@ -541,6 +541,26 @@ static void test_recovery_remount_preserves_files_and_never_provisions(void)
     stopped();
 }
 
+static void test_settings_upgrade_keeps_other_calibration(void)
+{
+    formatted();
+    const uint16_t legacy[] = {
+        0x5645U, 1U, 2400U, 2000U, 0U, 1U << 3U,
+        135U, 45U, 90U, 500U, 100U, 700U, 120U, 4000U, 80U, 1U,
+    };
+    CHECK(platform_storage_open(STORAGE_SETTINGS_PATH, STORAGE_CREATE_NEW) == STORAGE_OK);
+    CHECK(platform_storage_write(legacy, sizeof(legacy)) == STORAGE_OK);
+    CHECK(platform_storage_close() == STORAGE_OK);
+    inspection_config_t loaded = {0};
+    CHECK(storage_load_settings(&loaded) == STORAGE_OK);
+    CHECK(loaded.pass_angle == 80U && loaded.reject_angle == 20U && loaded.neutral_angle == 80U);
+    CHECK(loaded.block_threshold == 2400U && loaded.clear_threshold == 2000U);
+    CHECK(loaded.allowed_markers == (1U << 3U));
+    CHECK(loaded.gate_hold_ms == 500U && loaded.motor_release_ms == 700U);
+    CHECK(loaded.jam_timeout_ms == 4000U && loaded.jam_retry_enabled);
+    stopped();
+}
+
 static void test_settings_replace_survives_power_loss(void)
 {
     formatted();
@@ -586,7 +606,8 @@ int main(void)
     test_defect_writer_preserves_the_current_job_and_rejects_bad_frames();
     test_inspection_space_recovers_after_removing_large_file();
     test_recovery_remount_preserves_files_and_never_provisions();
+    test_settings_upgrade_keeps_other_calibration();
     test_settings_replace_survives_power_loss();
-    puts("PASS: 14 storage test groups using real LittleFS and test-only SPI NOR");
+    puts("PASS: 15 storage test groups using real LittleFS and test-only SPI NOR");
     return 0;
 }

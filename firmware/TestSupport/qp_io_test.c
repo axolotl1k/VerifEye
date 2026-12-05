@@ -91,8 +91,8 @@ void qp_io_test_start(void)
 {
     static const QEvt start = QEVT_INITIALIZER(QP_IO_START_SIG);
     controller.config = (inspection_config_t){
-        .block_threshold = 3000U, .clear_threshold = 2200U, .pass_angle = 90U,
-        .reject_angle = 45U, .neutral_angle = 90U, .gate_hold_ms = 300U,
+        .block_threshold = 3000U, .clear_threshold = 2200U, .pass_angle = INS_GATE_OFF_DEG,
+        .reject_angle = INS_GATE_ON_DEG, .neutral_angle = INS_GATE_OFF_DEG, .gate_hold_ms = 300U,
         .motor_settle_ms = 100U, .motor_release_ms = 300U, .settle_ms = 100U,
         .jam_timeout_ms = 2500U, .beam_confirm_ms = 40U, .jam_retry_enabled = true,
     };

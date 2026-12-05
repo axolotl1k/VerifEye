@@ -151,7 +151,7 @@ static void test_measurement_reports_rtos_task_deltas_and_memory(void)
 static void test_app_initializes_and_reports_verified_checks(void)
 {
     TEST_ASSERT_TRUE(app_init());
-    TEST_ASSERT_EQUAL_UINT16(90U, app_angle);
+    TEST_ASSERT_EQUAL_UINT16(80U, app_angle);
     TEST_ASSERT_EQUAL_UINT8(0U, app_percent);
     expect_log("STARTUP SELF-TEST");
     expect_log("id=0x5640");
@@ -219,7 +219,7 @@ static void test_app_schedules_adc_and_uses_buttons_for_inspection(void)
     app_process(2U);
     TEST_ASSERT_EQUAL_UINT(3U, app_adc_reads);
     app_process(2000U);
-    TEST_ASSERT_EQUAL_UINT16(90U, app_angle);
+    TEST_ASSERT_EQUAL_UINT16(80U, app_angle);
     TEST_ASSERT_EQUAL_UINT8(0U, app_percent);
     TEST_ASSERT_EQUAL_STRING("", app_log);
 
@@ -275,7 +275,7 @@ static void test_app_keeps_uart_alive_on_mount_failure_and_reports_degraded(void
     expect_log("Bring-up  | status=ERROR");
     TEST_ASSERT_EQUAL_UINT(0U, app_flash_mutations);
     app_process(16000U);
-    TEST_ASSERT_EQUAL_UINT16(90U, app_angle);
+    TEST_ASSERT_EQUAL_UINT16(80U, app_angle);
     app_fakes_reset();
     app_failure = FAIL_FLASH_ID_VALUE;
     TEST_ASSERT_TRUE(app_init());
@@ -493,20 +493,20 @@ static void test_app_console_controller_commands(void)
     TEST_ASSERT_EQUAL_STRING("stats: INVALID\r\nverifeye:/$ ", app_uart_output);
     submit_uart_command("gate 9999");
     TEST_ASSERT_NOT_NULL(strstr(app_uart_output, "Usage: gate"));
-    submit_uart_command("gate 91");
-    TEST_ASSERT_NOT_NULL(strstr(app_uart_output, "Usage: gate <45..90>"));
+    submit_uart_command("gate 81");
+    TEST_ASSERT_NOT_NULL(strstr(app_uart_output, "Usage: gate <20..80>"));
     submit_uart_command("gate 45");
     TEST_ASSERT_EQUAL_STRING("verifeye:/$ ", app_uart_output);
     app_process(22000U);
     TEST_ASSERT_EQUAL_UINT16(45U, app_angle);
 
     app_failure = FAIL_ANGLE;
-    submit_uart_command("gate 90");
+    submit_uart_command("gate 80");
     TEST_ASSERT_EQUAL_STRING("gate: IO_ERROR\r\nverifeye:/$ ", app_uart_output);
     app_failure = FAIL_NONE;
     app_storage_result = STORAGE_CORRUPT;
     TEST_ASSERT_TRUE(app_init());
-    submit_uart_command("gate 90");
+    submit_uart_command("gate 80");
     TEST_ASSERT_EQUAL_STRING("gate: FAULT\r\nverifeye:/$ ", app_uart_output);
 }
 
@@ -784,7 +784,7 @@ static void test_auto_shared_led_waits_for_a_clear_beam(void)
     app_process(217U);
     TEST_ASSERT_EQUAL_UINT(1U, app_sort_writes);
     TEST_ASSERT_EQUAL_UINT8(100U, app_percent);
-    TEST_ASSERT_EQUAL_UINT16(90U, app_angle);
+    TEST_ASSERT_EQUAL_UINT16(80U, app_angle);
 }
 
 static void test_auto_shared_led_rejects_override_and_turns_off_on_manual(void)
@@ -846,7 +846,7 @@ static void test_camera_init_failure_is_nonfatal_and_diagnosed(void)
     TEST_ASSERT_EQUAL_UINT(0, g_camera_debug.command);
     app_process(0);
     TEST_ASSERT_EQUAL_UINT(0, app_capture_requests);
-    TEST_ASSERT_EQUAL_UINT16(90, app_angle);
+    TEST_ASSERT_EQUAL_UINT16(80U, app_angle);
 }
 
 static void test_camera_mode_failure_prevents_capture(void)

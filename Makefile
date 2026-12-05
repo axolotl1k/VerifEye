@@ -3,24 +3,29 @@ BIN   ?= firmware/build/lab5-qpc-integrated/firmware-qpc-integrated.bin
 BAUD  ?= 115200
 
 ifeq ($(OS),Windows_NT)
+    BUILD_JOBS ?= 8
     USER_FLAG :=
     PORT      ?= COM3
     ST_FLASH  ?= st-flash
-    MONITOR   ?= python -m serial.tools.miniterm $(PORT) $(BAUD)
 else
     USER_FLAG := --user $(shell id -u):$(shell id -g)
     PORT      ?= /dev/ttyACM0
     ST_FLASH  ?= st-flash
-    MONITOR   ?= picocom -b $(BAUD) --imap lfcrlf $(PORT)
 endif
+
+MONITOR ?= $(ARCH_PYTHON) tools/console_monitor.py "$(PORT)" "$(BAUD)"
 
 .PHONY: all build flash monitor clean help
 
 all: build
 
 build:
+ifeq ($(OS),Windows_NT)
+	$(ARCH_PYTHON) scripts/build_firmware.py build "$(IMAGE)" "$(BUILD_JOBS)"
+else
 	docker run --rm -v "$(CURDIR):/workspace" -w /workspace $(USER_FLAG) $(IMAGE) \
 	   make -C firmware all LAB5_QPC_INTEGRATED=1 INFERENCE_LIVE=1
+endif
 
 flash:
 	$(ST_FLASH) --reset write $(BIN) 0x08000000
@@ -29,9 +34,13 @@ monitor:
 	$(MONITOR)
 
 clean:
+ifeq ($(OS),Windows_NT)
+	$(ARCH_PYTHON) scripts/build_firmware.py clean "$(IMAGE)" "$(BUILD_JOBS)"
+else
 	docker run --rm -v "$(CURDIR):/workspace" -w /workspace \
 	   $(USER_FLAG) $(IMAGE) \
 	   make -C firmware clean LAB5_QPC_INTEGRATED=1 INFERENCE_LIVE=1
+endif
 
 help:
 	@echo "Доступні команди:"

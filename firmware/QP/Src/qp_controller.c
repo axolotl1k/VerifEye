@@ -1098,7 +1098,8 @@ void qp_controller_start(QActive *console, QActive *storage)
     /* A LittleFS commit may span many page programs and sector erases. */
     controller.config.storage_timeout_ms = SORT_STORAGE_WATCHDOG_MS;
     controller.storage_status = STORAGE_NOT_MOUNTED;
-    if (!servo_init(&controller.servo, platform_servo_set_pulse_us) || !platform_servo_start() ||
+    if (!servo_init(&controller.servo, platform_servo_set_pulse_us) ||
+        !servo_set_angle(&controller.servo, controller.config.neutral_angle) || !platform_servo_start() ||
         !backlight_init(&controller.backlight, platform_backlight_set_pulse_ticks,
                         platform_backlight_get_period_ticks()) ||
         !backlight_set_percent(&controller.backlight, 0U) || !platform_backlight_start()) {
