@@ -102,6 +102,9 @@ void qp_board_start_ao(QActive *ao, const char *name, uint8_t priority, QEvtPtr 
 
 void qp_board_start(void)
 {
+#ifdef VERIFEYE_QPC_LIVE_CONTROL
+    qp_camera_prepare();
+#endif
     QF_init();
     QActive_psInit(subscribers, Q_DIM(subscribers));
     qp_diag_init_pool();

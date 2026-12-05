@@ -379,15 +379,19 @@ static QState camera_initial(qp_camera_t * const me, const QEvt * const event)
     return Q_TRAN(&camera_available);
 }
 
-void qp_camera_start(QActive *controller)
+void qp_camera_prepare(void)
 {
     const ve_result_t sensor = camera_service_init();
     inference_setup_t setup;
     platform_inference_init(&setup);
-    camera.controller = controller;
     camera.camera_ready = sensor == VE_OK;
     camera.inference_ready = setup.init == INFERENCE_OK && setup.allocation == INFERENCE_OK;
     qp_board_camera_boot(camera.camera_ready, camera.inference_ready, g_camera_debug.sensor_error);
+}
+
+void qp_camera_start(QActive *controller)
+{
+    camera.controller = controller;
     QActive_ctor(&camera.super, Q_STATE_CAST(&camera_initial));
     QTimeEvt_ctorX(&camera.timeout, &camera.super, QP_CAM_TIMEOUT_SIG, 0U);
     QTimeEvt_ctorX(&camera.stabilize, &camera.super, QP_CAM_STABILIZE_SIG, 0U);

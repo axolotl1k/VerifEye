@@ -25,6 +25,7 @@ void qp_board_trace_mode(uint32_t edge_cycles);
 void qp_board_trace_probe(uint32_t sent_cycles);
 
 extern QActive * const qp_camera_ao;
+void qp_camera_prepare(void);
 void qp_camera_start(QActive *controller);
 void qp_board_camera_enable(void);
 void qp_board_camera_irq(void);
