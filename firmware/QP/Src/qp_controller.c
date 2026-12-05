@@ -14,7 +14,8 @@ enum {
     BEAM_SETTLE_MS = 100U, SENSOR_MAX_AGE_MS = 20U,
     LIGHT_MANUAL_CALIBRATION = 50U, LIGHT_AUTO = 100U, LIGHT_CAPTURE_MIN = 50U,
     RETRY_WINDOW_MS = 500U, RETRY_PAUSE_MS = 100U, RETRY_MIN_RUN_MS = 100U,
-    CAMERA_OPERATION_LIMIT_MS = 1500U
+    CAMERA_OPERATION_LIMIT_MS = 1500U,
+    SORT_STORAGE_WATCHDOG_MS = 10000U
 };
 
 typedef enum { LEND_NONE, LEND_CONSOLE, LEND_STORAGE } lend_t;
@@ -1094,6 +1095,8 @@ void qp_controller_start(QActive *console, QActive *storage)
     controller.console = console;
     controller.storage = storage;
     controller.config = inspection_defaults(false, true);
+    /* A LittleFS commit may span many page programs and sector erases. */
+    controller.config.storage_timeout_ms = SORT_STORAGE_WATCHDOG_MS;
     controller.storage_status = STORAGE_NOT_MOUNTED;
     if (!servo_init(&controller.servo, platform_servo_set_pulse_us) || !platform_servo_start() ||
         !backlight_init(&controller.backlight, platform_backlight_set_pulse_ticks,
