@@ -498,8 +498,10 @@ bool app_init(void)
 
 #ifdef INSPECTION_SIMULATION
     const inspection_config_t defaults = inspection_defaults(true, false);
+#elif INFERENCE_LIVE
+    const inspection_config_t defaults = inspection_defaults(false, true);
 #else
-    const inspection_config_t defaults = inspection_defaults(false, INFERENCE_LIVE != 0);
+    const inspection_config_t defaults = inspection_defaults(false, false);
 #endif
     inspection_config_t config = defaults;
     if (storage_ok)
