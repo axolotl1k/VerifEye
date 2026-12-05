@@ -79,6 +79,30 @@ static void test_measurement_window_reports_wraparound_and_reaction(void)
     expect_log("MEASURE END scenario=S3");
 }
 
+static void test_measurement_window_ignores_operations_started_before_it(void)
+{
+    TEST_ASSERT_TRUE(app_init());
+    TEST_ASSERT_TRUE(measurements_start('2'));
+    app_perf_cycles = 1000U;
+    app_perf_ms = 10U;
+    const uint32_t unstamped_adc = measurements_adc_start(app_perf_ms);
+    TEST_ASSERT_EQUAL_UINT32(0U, unstamped_adc);
+    TEST_ASSERT_EQUAL_UINT32(1000U, measurements_loop_start(app_perf_ms));
+
+    app_perf_cycles = 1250U;
+    app_perf_ms = 11U;
+    (void)measurements_adc_end(unstamped_adc);
+    measurements_flash_write(9U, 800U, 450U);
+    measurements_flash_write(10U, 999U, 251U);
+    measurements_flash_write(10U, 1050U, 200U);
+
+    TEST_ASSERT_TRUE(measurements_stop());
+    expect_log("name=adc_task n=0");
+    expect_log("name=flash_write n=1 min_us=200 avg_us=200 max_us=200");
+    TEST_ASSERT_EQUAL_UINT32(0U, measurements_task_end(MEASURE_FSM, 1200U));
+    TEST_ASSERT_FALSE(measurements_stop());
+}
+
 static void test_measurement_reports_rtos_task_deltas_and_memory(void)
 {
     TEST_ASSERT_TRUE(app_init());
@@ -880,6 +904,7 @@ int main(void)
 {
     UNITY_BEGIN();
     RUN_TEST(test_measurement_window_reports_wraparound_and_reaction);
+    RUN_TEST(test_measurement_window_ignores_operations_started_before_it);
     RUN_TEST(test_measurement_reports_rtos_task_deltas_and_memory);
     RUN_TEST(test_console_routes_control_to_the_app_and_handles_echo_locally);
     RUN_TEST(test_app_initializes_and_reports_verified_checks);

@@ -356,6 +356,52 @@ static void test_debug_mailbox_deliberate_capture_release_and_modes(void)
     TEST_ASSERT_EQUAL(CAMERA_IDLE, g_camera_debug.state);
 }
 
+static void test_incremental_configuration_rejects_a_mismatch_then_retries(void)
+{
+    const ov5640_config_step_t verify = {OV5640_CONFIG_VERIFY, 0x503dU, 0U};
+    TEST_ASSERT_EQUAL(VE_OK, camera_service_config_begin());
+    TEST_ASSERT_EQUAL(VE_NOT_READY, camera_capture_request());
+    TEST_ASSERT_FALSE(camera_service_config_result(&verify, true, 0x80U));
+    TEST_ASSERT_EQUAL(CAMERA_FAILED, g_camera_debug.state);
+    TEST_ASSERT_EQUAL(OV5640_ERROR_VERIFY, g_camera_debug.sensor_error);
+    TEST_ASSERT_EQUAL_HEX16(verify.reg, g_camera_debug.failed_register);
+
+    TEST_ASSERT_EQUAL(VE_OK, camera_service_config_begin());
+    ov5640_config_step_t step;
+    for (size_t i = 0U; ov5640_config_step(i, false, &step); ++i)
+    {
+        uint8_t observed = step.value;
+        if (step.kind == OV5640_CONFIG_ID_HIGH) { observed = 0x56U; }
+        if (step.kind == OV5640_CONFIG_ID_LOW) { observed = 0x40U; }
+        TEST_ASSERT_TRUE(camera_service_config_result(&step, true, observed));
+    }
+    camera_service_config_finish();
+    TEST_ASSERT_EQUAL(CAMERA_IDLE, g_camera_debug.state);
+    TEST_ASSERT_EQUAL(VE_OK, camera_capture_request());
+    TEST_ASSERT_EQUAL(VE_BUSY, camera_service_config_begin());
+}
+
+static void test_cancel_stops_an_active_capture_and_preserves_an_owned_frame(void)
+{
+    ve_frame_t frame;
+    TEST_ASSERT_EQUAL(VE_OK, camera_capture_request());
+    const unsigned stops = camera_platform_fake.stops;
+    camera_capture_cancel();
+    TEST_ASSERT_EQUAL_UINT(stops + 1U, camera_platform_fake.stops);
+    TEST_ASSERT_EQUAL(VE_TIMEOUT, camera_frame_get(&frame));
+    TEST_ASSERT_EQUAL(VE_OK, camera_capture_request());
+    complete();
+    TEST_ASSERT_EQUAL(VE_OK, camera_frame_get(&frame));
+    const uint32_t sequence = frame.sequence;
+    const unsigned stops_after_completion = camera_platform_fake.stops;
+    camera_capture_cancel();
+    TEST_ASSERT_EQUAL_UINT(stops_after_completion, camera_platform_fake.stops);
+    TEST_ASSERT_EQUAL(VE_BUSY, camera_service_config_begin());
+    TEST_ASSERT_EQUAL(VE_OK, camera_frame_get(&frame));
+    TEST_ASSERT_EQUAL_UINT32(sequence, frame.sequence);
+    TEST_ASSERT_EQUAL(VE_OK, camera_frame_release(sequence));
+}
+
 static unsigned wakeups;
 static void wake_worker(void) { ++wakeups; }
 
@@ -412,6 +458,54 @@ static void test_worker_can_discard_inference_result_and_accept_another_capture(
     TEST_ASSERT_EQUAL(VE_OK, camera_work_capture());
 }
 
+static void test_worker_recovers_after_a_failed_capture(void)
+{
+    camera_work_init(wake_worker);
+    wakeups = 0U;
+    ve_frame_t frame;
+    camera_platform_fake.start_result = VE_NOT_READY;
+    TEST_ASSERT_EQUAL(VE_OK, camera_work_capture());
+    TEST_ASSERT_EQUAL(VE_BUSY, camera_work_capture());
+    TEST_ASSERT_FALSE(camera_work_step());
+    TEST_ASSERT_EQUAL(VE_IO_ERROR, camera_work_get_frame(&frame));
+    TEST_ASSERT_EQUAL(VE_INVALID, camera_work_get_frame(&frame));
+
+    camera_platform_fake.start_result = VE_OK;
+    TEST_ASSERT_EQUAL(VE_BUSY, camera_work_recover());
+    TEST_ASSERT_TRUE(camera_work_active());
+    TEST_ASSERT_EQUAL(VE_BUSY, camera_work_recover());
+    TEST_ASSERT_EQUAL_UINT(2U, wakeups);
+    TEST_ASSERT_FALSE(camera_work_step());
+    TEST_ASSERT_FALSE(camera_work_active());
+    TEST_ASSERT_EQUAL(VE_OK, camera_work_recover());
+    TEST_ASSERT_EQUAL(VE_OK, camera_work_capture());
+    TEST_ASSERT_TRUE(camera_work_step());
+    TEST_ASSERT_TRUE(camera_work_step());
+    report_completion();
+    TEST_ASSERT_FALSE(camera_work_step());
+    TEST_ASSERT_EQUAL(VE_OK, camera_work_get_frame(&frame));
+}
+
+static void test_worker_cannot_reinitialize_while_the_frame_is_owned(void)
+{
+    camera_work_init(wake_worker);
+    ve_frame_t frame;
+    inference_result_t prediction;
+    TEST_ASSERT_EQUAL(VE_NOT_READY, camera_work_infer(0U, &prediction));
+    TEST_ASSERT_EQUAL(VE_OK, camera_work_capture());
+    TEST_ASSERT_TRUE(camera_work_step());
+    report_completion();
+    TEST_ASSERT_FALSE(camera_work_step());
+    TEST_ASSERT_EQUAL(VE_OK, camera_work_get_frame(&frame));
+    TEST_ASSERT_EQUAL(VE_INVALID, camera_work_infer(frame.sequence + 1U, &prediction));
+
+    TEST_ASSERT_EQUAL(VE_BUSY, camera_work_recover());
+    TEST_ASSERT_FALSE(camera_work_step());
+    TEST_ASSERT_EQUAL(VE_IO_ERROR, camera_work_recover());
+    TEST_ASSERT_EQUAL(CAMERA_FRAME_READY, g_camera_debug.state);
+    TEST_ASSERT_EQUAL(VE_OK, camera_work_release(frame.sequence));
+}
+
 int main(void)
 {
     UNITY_BEGIN();
@@ -430,7 +524,11 @@ int main(void)
     RUN_TEST(test_scene_and_bars_options_and_configuration_error);
     RUN_TEST(test_capture_poll_does_not_dispatch_blocking_diagnostics);
     RUN_TEST(test_debug_mailbox_deliberate_capture_release_and_modes);
+    RUN_TEST(test_incremental_configuration_rejects_a_mismatch_then_retries);
+    RUN_TEST(test_cancel_stops_an_active_capture_and_preserves_an_owned_frame);
     RUN_TEST(test_worker_defers_capture_and_keeps_frame_until_matching_release);
     RUN_TEST(test_worker_can_discard_inference_result_and_accept_another_capture);
+    RUN_TEST(test_worker_recovers_after_a_failed_capture);
+    RUN_TEST(test_worker_cannot_reinitialize_while_the_frame_is_owned);
     return UNITY_END();
 }

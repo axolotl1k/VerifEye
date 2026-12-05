@@ -458,6 +458,43 @@ static void test_incremental_defect_and_stream_cursors(void)
     stopped();
 }
 
+static void test_defect_writer_preserves_the_current_job_and_rejects_bad_frames(void)
+{
+    formatted();
+    CHECK(platform_storage_mkdir("/defects") == STORAGE_OK);
+    const storage_rgb565_frame_t frame = {
+        .pixels = data, .bytes = 8U, .sequence = 7U, .captured_ms = 20U,
+        .width = 2U, .height = 2U, .stride = 4U,
+    };
+    storage_defect_write_t job = {0};
+    CHECK(storage_defect_step(&job) == STORAGE_INVALID);
+    storage_defect_cancel(&job);
+    storage_rgb565_frame_t bad = frame;
+    bad.pixels = NULL;
+    CHECK(storage_defect_begin(&job, &bad) == STORAGE_INVALID);
+    bad = frame;
+    bad.width = 0U;
+    CHECK(storage_defect_begin(&job, &bad) == STORAGE_INVALID);
+    bad = frame;
+    bad.height = 0U;
+    CHECK(storage_defect_begin(&job, &bad) == STORAGE_INVALID);
+    bad = frame;
+    bad.bytes = 7U;
+    CHECK(storage_defect_begin(&job, &bad) == STORAGE_INVALID);
+    CHECK(platform_storage_open("/defects/.pending", STORAGE_READ) == STORAGE_NOT_FOUND);
+
+    CHECK(storage_defect_begin(&job, &frame) == STORAGE_OK);
+    storage_rgb565_frame_t next = frame;
+    next.sequence = 8U;
+    CHECK(storage_defect_begin(&job, &next) == STORAGE_INVALID);
+    CHECK(storage_defect_step(&job) == STORAGE_BUSY);
+    CHECK(storage_defect_step(&job) == STORAGE_OK);
+    CHECK(platform_storage_open("/defects/00000007-00000014.rgb565", STORAGE_READ) == STORAGE_OK);
+    CHECK(platform_storage_close() == STORAGE_OK);
+    CHECK(platform_storage_open("/defects/00000008-00000014.rgb565", STORAGE_READ) == STORAGE_NOT_FOUND);
+    stopped();
+}
+
 static void test_inspection_space_recovers_after_removing_large_file(void)
 {
     nor_reset();
@@ -546,9 +583,10 @@ int main(void)
     test_inspection_records_and_frames();
     test_littlefs_console_mutations();
     test_incremental_defect_and_stream_cursors();
+    test_defect_writer_preserves_the_current_job_and_rejects_bad_frames();
     test_inspection_space_recovers_after_removing_large_file();
     test_recovery_remount_preserves_files_and_never_provisions();
     test_settings_replace_survives_power_loss();
-    puts("PASS: 13 storage test groups using real LittleFS and test-only SPI NOR");
+    puts("PASS: 14 storage test groups using real LittleFS and test-only SPI NOR");
     return 0;
 }
