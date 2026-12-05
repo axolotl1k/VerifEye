@@ -11,7 +11,8 @@
 
 enum {
     CONTROL_PRIORITY = 4U, CONTROL_QUEUE_LENGTH = 24U, CONTROL_STACK_WORDS = 1024U,
-    BEAM_SETTLE_MS = 100U, SENSOR_MAX_AGE_MS = 20U,
+    BEAM_SETTLE_MS = 100U, BEAM_CONFIRM_MIN_MS = 100U,
+    MOTOR_SETTLE_MIN_MS = 500U, SENSOR_MAX_AGE_MS = 20U,
     LIGHT_MANUAL_CALIBRATION = 50U, LIGHT_AUTO = 100U, LIGHT_CAPTURE_MIN = 50U,
     RETRY_WINDOW_MS = 500U, RETRY_PAUSE_MS = 100U, RETRY_MIN_RUN_MS = 100U,
     CAMERA_OPERATION_LIMIT_MS = 1500U,
@@ -22,7 +23,7 @@ typedef enum { LEND_NONE, LEND_CONSOLE, LEND_STORAGE } lend_t;
 
 typedef struct {
     QActive super;
-    QTimeEvt phase, sensor_watch, beam_confirm;
+    QTimeEvt phase, sensor_watch;
     QActive *console, *storage;
     servo_t servo;
     backlight_t backlight;
@@ -306,6 +307,12 @@ static bool storage_matches(controller_t *me, const qp_storage_reply_evt_t *repl
             const inspection_config_t defaults = me->config;
             me->config = reply->settings;
             me->config.sensor_calibrated = false;
+            if (me->config.motor_settle_ms < MOTOR_SETTLE_MIN_MS) {
+                me->config.motor_settle_ms = MOTOR_SETTLE_MIN_MS;
+            }
+            if (me->config.beam_confirm_ms < BEAM_CONFIRM_MIN_MS) {
+                me->config.beam_confirm_ms = BEAM_CONFIRM_MIN_MS;
+            }
             me->config.capture_timeout_ms = defaults.capture_timeout_ms;
             me->config.storage_timeout_ms = defaults.storage_timeout_ms;
             me->config.score_scale = defaults.score_scale;
@@ -335,7 +342,6 @@ static void pause_beam(controller_t *me, uint32_t duration, bool calibrate)
     me->calibrating = calibrate;
     me->light_due = platform_perf_ms() + duration;
     me->beam_candidate = false;
-    (void)QTimeEvt_disarm(&me->beam_confirm);
     if (calibrate) { me->beam_known = false; }
 }
 
@@ -412,11 +418,17 @@ static bool apply_tune(controller_t *me, const qp_tune_change_t *change)
         if (change->value.beam.has_polarity) { next.blocked_when_low = change->value.beam.blocked_when_low; }
         break;
     case QP_TUNE_GATE_HOLD: next.gate_hold_ms = change->value.value; break;
-    case QP_TUNE_MOTOR_SETTLE: next.motor_settle_ms = change->value.value; break;
+    case QP_TUNE_MOTOR_SETTLE:
+        if (change->value.value < MOTOR_SETTLE_MIN_MS) { return false; }
+        next.motor_settle_ms = change->value.value;
+        break;
     case QP_TUNE_MOTOR_RELEASE: next.motor_release_ms = change->value.value; break;
     case QP_TUNE_LIGHT_SETTLE: next.settle_ms = change->value.value; break;
     case QP_TUNE_JAM_TIMEOUT: next.jam_timeout_ms = change->value.value; break;
-    case QP_TUNE_BEAM_CONFIRM: next.beam_confirm_ms = change->value.value; break;
+    case QP_TUNE_BEAM_CONFIRM:
+        if (change->value.value < BEAM_CONFIRM_MIN_MS) { return false; }
+        next.beam_confirm_ms = change->value.value;
+        break;
     case QP_TUNE_JAM_RETRY:
         if (change->value.value > 1U) { return false; }
         next.jam_retry_enabled = change->value.value != 0U;
@@ -458,6 +470,7 @@ static QState handle_command(controller_t * const me, const qp_command_request_e
         reply->storage_result = me->storage_status;
         reply->data.status = (qp_inspection_status_t){
             .state = me->state, .error = me->error, .sensor_raw = me->adc.raw,
+            .allowed_markers = me->config.allowed_markers,
             .automatic = me->automatic, .beam_calibrated = me->config.sensor_calibrated,
             .beam_known = me->beam_known, .beam_blocked = me->blocked,
             .camera_ready = me->camera_ready, .inference_ready = me->inference_ready,
@@ -472,10 +485,8 @@ static QState handle_command(controller_t * const me, const qp_command_request_e
         else { me->metrics = (inspection_metrics_t){0}; }
         break;
     case QP_CMD_MARKER_SET: {
-        const uint16_t mask = request->args.allowed_markers;
         if (!manual) { reply->result = QP_RESULT_DENIED; }
-        else if ((mask & (mask - 1U)) != 0U) { reply->result = QP_RESULT_INVALID; }
-        else { me->config.allowed_markers = mask; }
+        else { me->config.allowed_markers = request->args.allowed_markers; }
         reply->data.allowed_markers = me->config.allowed_markers;
         break;
     }
@@ -598,22 +609,21 @@ static QState begin_inspection(controller_t * const me, uint32_t timestamp)
     return Q_TRAN(&ctrl_settling);
 }
 
-static void evaluate_idle(controller_t *me)
+static bool evaluate_idle(controller_t *me, bool sample_received)
 {
     const bool clear = me->beam_known && !me->blocked && !me->beam_paused;
     if (clear) { me->armed = true; }
     const bool candidate = me->automatic && me->armed && me->beam_known && me->blocked &&
                            !me->beam_paused && resources_quiet(me);
-    if (candidate && !me->beam_candidate) {
-        me->beam_since = me->adc.sampled_ms;
-        (void)QTimeEvt_rearm(&me->beam_confirm, qp_board_ticks(me->config.beam_confirm_ms));
-    } else if (!candidate && me->beam_candidate) {
-        (void)QTimeEvt_disarm(&me->beam_confirm);
-    }
+    if (candidate && !me->beam_candidate) { me->beam_since = me->adc.sampled_ms; }
     me->beam_candidate = candidate;
-    set_motor(me, me->automatic && sensor_ok(me) && (clear || candidate) && storage_available(me) &&
-                 me->camera_ready && me->inference_ready && me->config.allowed_markers != 0U &&
-                 resources_quiet(me));
+    const bool confirmed = sample_received && candidate &&
+                           me->adc.sampled_ms - me->beam_since >= me->config.beam_confirm_ms &&
+                           inspection_classify_beam(&me->config, me->adc.raw) == INS_BEAM_BLOCKED;
+    set_motor(me, !confirmed && me->automatic && sensor_ok(me) && (clear || candidate) &&
+                 storage_available(me) && me->camera_ready && me->inference_ready &&
+                 me->config.allowed_markers != 0U && resources_quiet(me));
+    return confirmed;
 }
 
 static QState ctrl_idle(controller_t * const me, const QEvt * const event)
@@ -622,27 +632,21 @@ static QState ctrl_idle(controller_t * const me, const QEvt * const event)
     case Q_ENTRY_SIG:
         enter_phase(me, INS_IDLE);
         show_led(me, INS_LED_IDLE);
-        evaluate_idle(me);
+        (void)evaluate_idle(me, false);
         return Q_HANDLED();
     case Q_EXIT_SIG:
         me->beam_candidate = false;
-        (void)QTimeEvt_disarm(&me->beam_confirm);
         return Q_HANDLED();
     case QP_CTRL_SENSOR_WATCH_SIG:
-    case QP_ADC_SAMPLE_SIG:
-        if (event->sig == QP_ADC_SAMPLE_SIG) { update_adc(me, (const qp_adc_sample_evt_t *)event); }
         if (!sensor_ok(me)) { return fail(me, INS_ERR_SENSOR); }
-        evaluate_idle(me);
+        (void)evaluate_idle(me, false);
         return Q_HANDLED();
-    case QP_CTRL_BEAM_CONFIRM_SIG:
-        if (me->beam_candidate && sensor_ok(me)) {
-            const uint32_t elapsed = platform_perf_ms() - me->beam_since;
-            if (elapsed < me->config.beam_confirm_ms) {
-                (void)QTimeEvt_rearm(&me->beam_confirm, qp_board_ticks(me->config.beam_confirm_ms - elapsed));
-            } else {
-                measurements_reaction(MEASURE_BEAM_SAMPLE, me->adc.sampled_ms, me->adc.sampled_cycles);
-                return begin_inspection(me, me->beam_since);
-            }
+    case QP_ADC_SAMPLE_SIG:
+        update_adc(me, (const qp_adc_sample_evt_t *)event);
+        if (!sensor_ok(me)) { return fail(me, INS_ERR_SENSOR); }
+        if (evaluate_idle(me, true)) {
+            measurements_reaction(MEASURE_BEAM_SAMPLE, me->adc.sampled_ms, me->adc.sampled_cycles);
+            return begin_inspection(me, me->beam_since);
         }
         return Q_HANDLED();
     case QP_OPERATOR_SIG: {
@@ -658,7 +662,7 @@ static QState ctrl_idle(controller_t * const me, const QEvt * const event)
             me->armed = false;
             me->config.sensor_calibrated = false;
             pause_beam(me, BEAM_SETTLE_MS, automatic);
-            evaluate_idle(me);
+            (void)evaluate_idle(me, false);
         } else if (!me->automatic) {
             return begin_inspection(me, button->edge_ms);
         }
@@ -1095,6 +1099,8 @@ void qp_controller_start(QActive *console, QActive *storage)
     controller.console = console;
     controller.storage = storage;
     controller.config = inspection_defaults(false, true);
+    controller.config.motor_settle_ms = MOTOR_SETTLE_MIN_MS;
+    controller.config.beam_confirm_ms = BEAM_CONFIRM_MIN_MS;
     /* A LittleFS commit may span many page programs and sector erases. */
     controller.config.storage_timeout_ms = SORT_STORAGE_WATCHDOG_MS;
     controller.storage_status = STORAGE_NOT_MOUNTED;
@@ -1108,7 +1114,6 @@ void qp_controller_start(QActive *console, QActive *storage)
     QActive_ctor(&controller.super, Q_STATE_CAST(&ctrl_initial));
     QTimeEvt_ctorX(&controller.phase, &controller.super, QP_CTRL_PHASE_SIG, 0U);
     QTimeEvt_ctorX(&controller.sensor_watch, &controller.super, QP_CTRL_SENSOR_WATCH_SIG, 0U);
-    QTimeEvt_ctorX(&controller.beam_confirm, &controller.super, QP_CTRL_BEAM_CONFIRM_SIG, 0U);
     qp_board_start_ao(&controller.super, "Controller", CONTROL_PRIORITY, queue, Q_DIM(queue), stack, sizeof(stack));
     QACTIVE_POST(&controller.super, &start, NULL);
 }

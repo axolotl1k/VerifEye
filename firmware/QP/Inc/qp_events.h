@@ -84,7 +84,7 @@ typedef struct {
 typedef struct {
     inspection_state_t state;
     inspection_error_t error;
-    uint16_t sensor_raw;
+    uint16_t sensor_raw, allowed_markers;
     bool automatic, beam_calibrated, beam_known, beam_blocked;
     bool camera_ready, inference_ready, simulated, motor_running;
 } qp_inspection_status_t;

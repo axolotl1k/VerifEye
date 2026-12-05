@@ -22,7 +22,7 @@ stateDiagram-v2
     ctrl_idle --> ctrl_snapshot: QP_COMMAND_REQUEST_SIG [SNAP in MANUAL]
     ctrl_snapshot --> ctrl_idle: QP_CAMERA_REPLY_SIG [capture failed or release confirmed]
     ctrl_idle --> ctrl_settling: QP_OPERATOR_SIG [MANUAL Trigger]
-    ctrl_idle --> ctrl_settling: QP_CTRL_BEAM_CONFIRM_SIG [AUTO, beam still blocked]
+    ctrl_idle --> ctrl_settling: QP_ADC_SAMPLE_SIG [AUTO, blocked again after confirmation interval] / motor off
     state ctrl_active {
         ctrl_settling --> ctrl_capturing: QP_CTRL_PHASE_SIG [light settled and beam known]
         ctrl_capturing --> ctrl_recovering: QP_CAMERA_REPLY_SIG [uniform frame, first retry]

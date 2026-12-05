@@ -13,7 +13,7 @@
 
 enum { CONSOLE_PRIORITY = 3U, CONSOLE_QUEUE_LENGTH = 12U, CONSOLE_STACK_WORDS = 1024U };
 enum { CONSOLE_POLL_MS = 10U, REQUEST_TIMEOUT_MS = 10000U, UART_TIMEOUT_MS = 200U };
-enum { SNAP_COLUMNS = 40U, SNAP_ROWS = 20U };
+enum { SNAP_COLUMNS = 40U, SNAP_ROWS = 20U, MARKER_COUNT = 16U };
 
 typedef enum { NEXT_READY, NEXT_FILE, NEXT_DIRECTORY, NEXT_SNAPSHOT } after_tx_t;
 
@@ -32,7 +32,7 @@ typedef struct {
     bool retry_due;
     char cwd[STORAGE_PATH_CAPACITY], path[STORAGE_PATH_CAPACITY];
     char label[32];
-    uint8_t tx[1120];
+    uint8_t tx[1200];
     size_t tx_size;
     after_tx_t after;
 } console_ao_t;
@@ -121,6 +121,29 @@ static bool number(const char *text, unsigned limit, unsigned *result)
     return true;
 }
 
+static bool marker_mask(char *args, uint16_t *mask)
+{
+    const char *token = word(&args);
+    if (strcmp(token, "off") == 0) {
+        if (*args != '\0') { return false; }
+        *mask = 0U;
+        return true;
+    }
+
+    uint16_t allowed = 0U;
+    for (unsigned count = 0U; count < MARKER_COUNT; ++count) {
+        unsigned marker;
+        if (!number(token, MARKER_COUNT - 1U, &marker)) { return false; }
+        allowed |= (uint16_t)(1U << marker);
+        if (*args == '\0') {
+            *mask = allowed;
+            return true;
+        }
+        token = word(&args);
+    }
+    return false;
+}
+
 static bool normalize(const char *cwd, const char *path, char *out)
 {
     strcpy(out, *path == '/' ? "/" : cwd);
@@ -194,18 +217,63 @@ static QState send_fs(console_ao_t * const me, qp_io_fs_op_t operation, const ch
     return prompt(me);
 }
 
+static void output_markers(console_ao_t *me, uint16_t mask)
+{
+    if (mask == 0U) {
+        output(me, " off");
+        return;
+    }
+    for (unsigned index = 0U; index < MARKER_COUNT; ++index) {
+        if ((mask & (1U << index)) != 0U) { output(me, " %u", index); }
+    }
+}
+
 static void print_status(console_ao_t *me, const qp_io_fs_reply_t *reply)
 {
     const qp_inspection_status_t *s = &me->status;
-    output(me, "status: littlefs=%s mounted=%u read_only=%u cwd=%s\r\n"
-           "inspection=%s mode=%s error=%s raw=%u beam=%s camera=%s inference=%s motor=%s\r\n",
-           storage_result_text(reply->health), (unsigned)reply->mounted, (unsigned)reply->read_only, me->cwd,
-           inspection_state_name(s->state), s->automatic ? "AUTO" : "MANUAL", inspection_error_name(s->error),
-           (unsigned)s->sensor_raw, !s->beam_calibrated ? "UNCALIBRATED" :
-           !s->beam_known ? "UNKNOWN" : s->beam_blocked ? "BLOCKED" : "CLEAR",
-           s->simulated ? "SIMULATED" : s->camera_ready ? "READY" : "UNAVAILABLE",
-           s->simulated ? "SIMULATED" : s->inference_ready ? "READY" : "UNAVAILABLE",
-           s->motor_running ? "ON" : "OFF");
+    const char *state = inspection_state_name(s->state);
+    const char *mode = s->automatic ? "AUTO" : "MANUAL";
+    const char *error = inspection_error_name(s->error);
+    const char *motor = s->motor_running ? "ON" : "OFF";
+    const char *beam = !s->beam_calibrated ? "UNCALIBRATED" :
+                       !s->beam_known ? "UNKNOWN" : s->beam_blocked ? "BLOCKED" : "CLEAR";
+    const char *camera = s->simulated ? "SIMULATED" : s->camera_ready ? "READY" : "UNAVAILABLE";
+    const char *inference = s->simulated ? "SIMULATED" : s->inference_ready ? "READY" : "UNAVAILABLE";
+    const char *littlefs = storage_result_text(reply->health);
+
+    if (measurements_active()) {
+        output(me, "status: littlefs=%s mounted=%u read_only=%u cwd=%s\r\n"
+               "inspection=%s mode=%s error=%s raw=%u beam=%s camera=%s inference=%s motor=%s\r\n",
+               littlefs, (unsigned)reply->mounted, (unsigned)reply->read_only, me->cwd,
+               state, mode, error, (unsigned)s->sensor_raw, beam, camera, inference, motor);
+        return;
+    }
+
+    static const char separator[] = "+---------------+--------------------------+---------------------------------+\r\n";
+    static const char split_separator[] = "+---------------+--------------------------+---------------+-----------------+\r\n";
+    enum { WIDE_VALUE = 58 };
+    output(me, "\r\nVerifEye Status\r\n%s"
+           "| %-13s | %-24s | Mode %-8s | Motor %-9s |\r\n"
+           "| %-13s | %-*s |\r\n"
+           "| %-13s |",
+           split_separator, "Inspection", state, mode, motor, "Error", WIDE_VALUE, error, "Markers");
+    const size_t markers_start = me->tx_size;
+    output_markers(me, s->allowed_markers);
+    const int marker_padding = WIDE_VALUE + 2 - (int)(me->tx_size - markers_start);
+    output(me, "%*s|\r\n%s"
+           "| %-13s | %-24s | ADC %-27u |\r\n%s"
+           "| %-13s | Camera %-17s | Inference %-21s |\r\n%s"
+           "| %-13s | %-24s | Mounted %-5s | Read-only %-5s |\r\n",
+           marker_padding, "", separator,
+           "Beam sensor", beam, (unsigned)s->sensor_raw, separator,
+           "Vision", camera, inference, split_separator,
+           "LittleFS", littlefs, reply->mounted ? "yes" : "no", reply->read_only ? "yes" : "no");
+    const size_t directory_size = strlen(me->cwd);
+    for (size_t offset = 0U; offset < directory_size; offset += WIDE_VALUE) {
+        output(me, "| %-13s | %-*.*s |\r\n", offset == 0U ? "Directory" : "",
+               WIDE_VALUE, WIDE_VALUE, me->cwd + offset);
+    }
+    output(me, "%s\r\n", separator);
 }
 
 static void print_tune(console_ao_t *me, const inspection_config_t *config)
@@ -463,13 +531,11 @@ static bool command_fields(console_ao_t *me, const char *name, char *args,
         request->command = QP_CMD_SNAP;
         me->timed = false;
     } else if (strcmp(name, "marker") == 0) {
-        const char *marker = word(&args);
-        if (*args != '\0' || (strcmp(marker, "off") != 0 && !number(marker, 15U, &value))) {
-            output(me, "Usage: marker <0..15|off>\r\n");
+        if (!marker_mask(args, &request->args.allowed_markers)) {
+            output(me, "Usage: marker <0..15> [<0..15> ...] | marker off\r\n");
             return false;
         }
         request->command = QP_CMD_MARKER_SET;
-        request->args.allowed_markers = strcmp(marker, "off") == 0 ? 0U : (uint16_t)(1U << value);
         return true;
     } else if (strcmp(name, "tune") == 0) {
         if (tune_fields(args, request)) { return true; }
@@ -547,7 +613,7 @@ static QState dispatch(console_ao_t * const me, char *args)
                "  status    Inspection and storage state\r\n"
                "  snap      Camera preview\r\n"
                "  gate <%u..%u|on|off>   light <0..100|on|off>\r\n"
-               "  marker <0..15|off>\r\n"
+               "  marker <0..15> [<0..15> ...]   marker off\r\n"
                "\r\n[ LittleFS ]\r\n"
                "  pwd   cd [dir]   ls [dir]   cat <file>\r\n"
                "  mkdir <dir>   mv <path> <new-path>\r\n"
@@ -616,16 +682,11 @@ static QState command_reply(console_ao_t * const me, const qp_command_reply_evt_
         }
         me->status = reply->data.status;
         return send_fs(me, IO_FS_STATUS, "");
-    case QP_CMD_MARKER_SET: {
-        const uint16_t mask = reply->data.allowed_markers;
-        if (mask == 0U) { output(me, "marker: off\r\n"); }
-        else {
-            unsigned index = 0U;
-            while (index < 15U && (mask & (1U << index)) == 0U) { ++index; }
-            output(me, "marker: %u\r\n", index);
-        }
+    case QP_CMD_MARKER_SET:
+        output(me, "marker:");
+        output_markers(me, reply->data.allowed_markers);
+        output(me, "\r\n");
         break;
-    }
     case QP_CMD_TUNE_GET: print_tune(me, &reply->data.tuning); break;
     case QP_CMD_TUNE_SET: print_tune(me, &reply->data.tuning); break;
     case QP_CMD_TUNE_SAVE: output(me, "tune save: OK\r\n"); break;
