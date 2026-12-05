@@ -48,14 +48,7 @@
 #define INSPECTION_LIGHT_PERCENT 100U
 #define AUTO_CAPTURE_MIN_LIGHT_PERCENT 50U
 #define BEAM_LIGHT_SETTLE_MS 100U
-#define GATE_PASS_ANGLE 90U
-#define GATE_REJECT_ANGLE 45U
-#define GATE_IDLE_ANGLE GATE_PASS_ANGLE
-#define GATE_HOLD_MS 300U
-#define MOTOR_SETTLE_MS 100U
-#define MOTOR_RELEASE_MS 300U
-#define JAM_TIMEOUT_MS 2500U
-#define BEAM_CONFIRM_MS 40U
+
 
 static servo_t servo;
 static photoresistor_t photoresistor;
@@ -87,35 +80,6 @@ static bool sensor_sampled, sensor_ok, mode_stop;
 static bool manual_inspection_light, beam_light_settling;
 static uint8_t manual_light_percent;
 static enum { AUTO_LIGHT_FIXED, AUTO_LIGHT_ADAPTIVE, AUTO_LIGHT_RESTORING } auto_light_state;
-
-static const inspection_config_t inspection_config = {
-    .sensor_calibrated = false,
-    .blocked_when_low = false,
-    .block_threshold = 3000U,
-    .clear_threshold = 2200U,
-#ifdef INSPECTION_SIMULATION
-    .allowed_markers = 1U,
-#else
-    .allowed_markers = 0U,
-#endif
-    .pass_angle = GATE_PASS_ANGLE,
-    .reject_angle = GATE_REJECT_ANGLE,
-    .neutral_angle = GATE_IDLE_ANGLE,
-    .score_scale = 1000U,
-    .settle_ms = BEAM_LIGHT_SETTLE_MS,
-    .gate_hold_ms = GATE_HOLD_MS,
-    .motor_settle_ms = MOTOR_SETTLE_MS,
-    .motor_release_ms = MOTOR_RELEASE_MS,
-    .jam_timeout_ms = JAM_TIMEOUT_MS,
-    .jam_retry_enabled = true,
-    .beam_confirm_ms = BEAM_CONFIRM_MS,
-#if INFERENCE_LIVE && !defined(INSPECTION_SIMULATION)
-    .capture_timeout_ms = 250U,
-#else
-    .capture_timeout_ms = 100U,
-#endif
-    .storage_timeout_ms = 500U,
-};
 
 static bool flash_run_self_test(uint32_t *out_id)
 {
@@ -532,7 +496,12 @@ bool app_init(void)
     const bool storage_ok = storage_state == STORAGE_OK;
     if (!storage_ok) { platform_leds_set(false, false, true); }
 
-    inspection_config_t config = inspection_config;
+#ifdef INSPECTION_SIMULATION
+    const inspection_config_t defaults = inspection_defaults(true, false);
+#else
+    const inspection_config_t defaults = inspection_defaults(false, INFERENCE_LIVE != 0);
+#endif
+    inspection_config_t config = defaults;
     if (storage_ok)
     {
         storage_result_t saved = storage_load_settings(&config);
@@ -543,7 +512,7 @@ bool app_init(void)
         }
         if (saved != STORAGE_OK)
         {
-            config = inspection_config;
+            config = defaults;
             if (saved != STORAGE_NOT_FOUND)
             {
                 printf("[SETTINGS] load=%s defaults=1\r\n", storage_result_text(saved));
