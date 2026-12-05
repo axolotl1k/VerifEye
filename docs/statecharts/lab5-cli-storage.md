@@ -72,11 +72,7 @@ and mechanism conditions used for other fault acknowledgements.
 
 ## Verification and limits
 
-- `make build-qpc-io-test` builds the CLI and real LittleFS with an explicit
-  test Controller. The USART3 banner identifies this profile. It keeps the
-  motor off and does not perform inspection. The regular `make build` stays
-  available for Lab 4.
-- `make build-qpc-integrated` uses the live Controller and both production
+- `make build` uses the live Controller and both production
   I/O active objects. Verify `echo`, `status`, binary `cat`, `qstat`,
   settings after reset, and STOP during a REJECT write on the board.
 - Use `qstat` and its `STORAGE step_max_cycles` field during a REJECT write,

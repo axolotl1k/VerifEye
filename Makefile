@@ -1,9 +1,6 @@
 IMAGE ?= stm32-build
-BIN   ?= firmware/build/firmware.bin
+BIN   ?= firmware/build/lab5-qpc-integrated/firmware-qpc-integrated.bin
 BAUD  ?= 115200
-CAMERA_DIAGNOSTIC_COLOR_BARS ?= 0
-INFERENCE_DIAGNOSTIC ?= 0
-INFERENCE_LIVE ?= $(if $(filter 1,$(INFERENCE_DIAGNOSTIC)),0,1)
 
 ifeq ($(OS),Windows_NT)
     USER_FLAG :=
@@ -17,35 +14,11 @@ else
     MONITOR   ?= picocom -b $(BAUD) --imap lfcrlf $(PORT)
 endif
 
-.PHONY: all build build-sim build-qpc build-qpc-control-test build-qpc-io-test build-qpc-integrated flash monitor clean help
+.PHONY: all build flash monitor clean help
 
 all: build
 
 build:
-	docker run --rm -v $(CURDIR):/workspace -w /workspace \
-	   $(USER_FLAG) $(IMAGE) \
-	   make -C firmware all INFERENCE_DIAGNOSTIC=$(INFERENCE_DIAGNOSTIC) INFERENCE_LIVE=$(INFERENCE_LIVE) CAMERA_DIAGNOSTIC_COLOR_BARS=$(CAMERA_DIAGNOSTIC_COLOR_BARS)
-
-build-sim:
-	docker run --rm -v $(CURDIR):/workspace -w /workspace \
-	   $(USER_FLAG) $(IMAGE) \
-	   make -C firmware all INSPECTION_SIMULATION=1 INFERENCE_LIVE=0
-
-build-qpc:
-	docker run --rm -v $(CURDIR):/workspace -w /workspace \
-	   $(USER_FLAG) $(IMAGE) \
-	   make -C firmware all LAB5_QPC_BRINGUP=1 INFERENCE_LIVE=0
-
-build-qpc-io-test:
-	docker run --rm -v "$(CURDIR):/workspace" -w /workspace $(USER_FLAG) $(IMAGE) \
-	   make -C firmware all LAB5_QPC_IO_TEST=1 INFERENCE_LIVE=0
-
-build-qpc-control-test:
-	docker run --rm -v $(CURDIR):/workspace -w /workspace \
-	   $(USER_FLAG) $(IMAGE) \
-	   make -C firmware all LAB5_QPC_CONTROL_TEST=1 INFERENCE_LIVE=1
-
-build-qpc-integrated:
 	docker run --rm -v "$(CURDIR):/workspace" -w /workspace $(USER_FLAG) $(IMAGE) \
 	   make -C firmware all LAB5_QPC_INTEGRATED=1 INFERENCE_LIVE=1
 
@@ -56,20 +29,17 @@ monitor:
 	$(MONITOR)
 
 clean:
-	docker run --rm -v $(CURDIR):/workspace -w /workspace \
+	docker run --rm -v "$(CURDIR):/workspace" -w /workspace \
 	   $(USER_FLAG) $(IMAGE) \
-	   make -C firmware clean
+	   make -C firmware clean LAB5_QPC_INTEGRATED=1 INFERENCE_LIVE=1
 
 help:
 	@echo "Доступні команди:"
 	@echo "  make build    - скомпілювати прошивку всередині Docker-образу $(IMAGE)"
-	@echo "  make build-qpc-integrated - зібрати повну прошивку ЛР5"
-	@echo "  make build-sim - зібрати окрему тестову прошивку"
 	@echo "  make flash    - прошити $(BIN) на STM32 за адресою 0x08000000"
 	@echo "  make monitor  - відкрити UART монітор на порту $(PORT)"
-	@echo "  make model-check - один раз розпізнати кадр на STM32 (INFERENCE_LIVE=1)"
 	@echo "  make measure SCENARIO=S3 PORT=COM5 LOG_PORT=COM3 - запустити заміри S1, S2 або S3"
-	@echo "  make clean    - очистити директорію збірки firmware/build"
+	@echo "  make clean    - очистити директорію збірки firmware/build/lab5-qpc-integrated"
 
 # Host-side tests and coverage
 include tests/targets.mk

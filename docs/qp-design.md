@@ -4,37 +4,23 @@ The Lab 5 branch starts at `14205bb1de171df820cd199b9a008a609cb8c0d0`.
 The measured Lab 4 reference is `b1c05390fca4753c0baafef8341091b1df04a669`.
 The changes between those revisions are documentation only.
 
-## Build and handoff
+## Build
 
 ```powershell
 git submodule update --init firmware/Middlewares/qpc
-make build-qpc
+make build
+make flash
 ```
 
-The separate firmware image is `firmware/build/lab5-qpc/firmware-qpc.bin`.
-The pinned library is QP/C v8.1.6 (`1a078e8ff21e36ab7c3a2b98a09e43712f18ec9e`),
-under GPL-3.0-or-later or a commercial Quantum Leaps license. The build uses
-its FreeRTOS port with the existing kernel V11.2.0 and a 1 kHz tick. Legacy
-`make build` still builds the Lab 4 application. The QP image is diagnostic:
-it runs only a static `QPBringup` active object, keeps the relay off, and does
-not mount LittleFS, expose a CLI or perform inspection. No production result
-is simulated. The diagnostic AO uses bounded polling to emit short USART3
-messages. It must be removed when the actual AO startup replaces it.
+The integrated firmware runs QP/C v8.1.6 (`1a078e8ff21e36ab7c3a2b98a09e43712f18ec9e`)
+over FreeRTOS V11.2.0 with a 1 kHz tick. QP/C is available under GPL-3.0-or-later
+or a commercial Quantum Leaps license. USART3 reports `QP INTEGRATED` at startup.
+DWT and the Lab 4 FreeRTOS measurement hooks remain in the build. QP faults stop
+the relay, report a module and ID on USART3 and reset.
 
-On a board, USART3 at 115200 8N1 should print `QP BRINGUP 8.1.6 FreeRTOS V11.2.0`,
-then `QP BRINGUP TIMER OK`. Pressing or releasing Mode should subsequently
-give `QP BRINGUP MODE_EDGE`. The QP/C target is created before enabling EXTI,
-with the edge posted via FromISR. Tick events use the rate-0 QP/C FromISR
-hook. DWT and the Lab 4 FreeRTOS measurement hooks remain in the build.
-QP faults stop the relay, report a module and ID on USART3 and reset.
-
-Both implementation branches should start at the foundation commit containing
-this guide and `firmware/QP/Inc/qp_events.h`. The actual port uses byte sizes
-for `QActive_start` stacks. Use `sizeof(stack)` with a static `StackType_t`
-array. With no high-byte override in the priority spec, the FreeRTOS task
-priority equals the QP priority plus `tskIDLE_PRIORITY`. Six AO slots fit
-FreeRTOS priorities 1 through 6, leaving priority 0 for IDLE. Final priorities,
-queue lengths and pool reserves must be checked with the integrated build.
+The port takes `QActive_start` stack sizes in bytes. Pass `sizeof(stack)` for a
+static `StackType_t` array. With no high-byte override in the priority spec,
+the FreeRTOS task priority equals the QP priority plus `tskIDLE_PRIORITY`.
 
 ## Event contracts
 

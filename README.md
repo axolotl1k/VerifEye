@@ -5,6 +5,7 @@ VerifEye — навчальний проєкт системи оптичної �
 ## Збірка і перевірка
 
 ```sh
+git submodule update --init firmware/Middlewares/qpc
 docker build -t stm32-build -f docker/Dockerfile .
 make build
 make flash
@@ -15,7 +16,7 @@ make monitor PORT=COM3
 
 ## FreeRTOS у ЛР4
 
-`make build` збирає прошивку з [FreeRTOS Kernel V11.2.0](firmware/Middlewares/FreeRTOS/README.md) і портом GCC для Cortex-M7. Код запуску задач лежить у `firmware/RTOS`. Задача `ADC` зчитує фоторезистор кожні 2 мс. Задача `VerifEye` приймає останню вибірку, виконує прикладну логіку й після кожного проходу блокується на один тік. Перший запуск задачі позначається рядком `RTOS READY` на USART3.
+На тегу `lab4` команда `make build` збирає прошивку з [FreeRTOS Kernel V11.2.0](firmware/Middlewares/FreeRTOS/README.md) і портом GCC для Cortex-M7. Код запуску задач лежить у `firmware/RTOS`. Задача `ADC` зчитує фоторезистор кожні 2 мс. Задача `VerifEye` приймає останню вибірку, виконує прикладну логіку й після кожного проходу блокується на один тік. Перший запуск задачі позначається рядком `RTOS READY` на USART3.
 
 SysTick задає тік FreeRTOS на 1 кГц. `HAL_GetTick()` і тайм-аути драйверів використовують TIM6. Ці обробники підключені у вихідному коді через `FreeRTOSConfig.h` і `platform_hal_timebase.c`. Після регенерації з `firmware.ioc` збережи ручне підключення та перевір, що CubeMX не додав власні `SVC_Handler`, `PendSV_Handler` і `SysTick_Handler`.
 
@@ -23,7 +24,7 @@ SysTick задає тік FreeRTOS на 1 кГц. `HAL_GetTick()` і тайм-а
 
 ## QP/C у ЛР5
 
-`make build-qpc` збирає окрему діагностичну прошивку з QP/C v8.1.6 поверх FreeRTOS V11.2.0. QP/C поширюється за GPL-3.0-or-later або комерційною ліцензією Quantum Leaps. [Команди збірки та спільні події ЛР5](docs/qp-design.md).
+`make build` збирає повну прошивку ЛР5 з QP/C v8.1.6 поверх FreeRTOS V11.2.0. QP/C поширюється за GPL-3.0-or-later або комерційною ліцензією Quantum Leaps. [Команди збірки та спільні події ЛР5](docs/qp-design.md).
 
 ## Консоль LittleFS
 

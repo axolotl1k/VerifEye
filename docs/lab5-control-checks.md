@@ -6,15 +6,9 @@ objects and passes them to the Controller. The control-test profile starts
 its own diagnostic peers.
 See the [actual statecharts](statecharts/lab5-control.md).
 
-## Build targets
+## Build and flash
 
-| Command | Firmware |
-| --- | --- |
-| `make build` | Existing Lab 4 firmware |
-| `make build-qpc` | QP/C foundation diagnostic with ADC and Mode IRQ |
-| `make build-qpc-control-test` | Real control and inference with temporary ConsoleTest and StorageTest peers |
-| `make build-qpc-io-test` | Real UART CLI and LittleFS with a test Controller |
-| `make build-qpc-integrated` | Real Controller, ADC, STOP, Camera, UART CLI and LittleFS together |
+Run `make build` followed by `make flash` for the full Lab 5 firmware.
 
 The integrated image is `firmware/build/lab5-qpc-integrated/firmware-qpc-integrated.bin`.
 It boots with the `QP INTEGRATED` banner on USART3. Use the integrated image
