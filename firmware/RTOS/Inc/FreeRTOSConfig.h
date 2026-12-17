@@ -12,10 +12,22 @@
 
 #define configMINIMAL_STACK_SIZE               256U
 #define configMAX_TASK_NAME_LEN                16U
+#ifdef VERIFEYE_QPC_BRINGUP
+#define configSUPPORT_STATIC_ALLOCATION        1
+#define configKERNEL_PROVIDED_STATIC_MEMORY    1
+#define configSUPPORT_DYNAMIC_ALLOCATION       0
+#define configUSE_MALLOC_FAILED_HOOK           0
+#define configUSE_TICK_HOOK                    1
+void qp_diag_queue_sent(const void *queue, unsigned long waiting_before);
+#define traceQUEUE_SEND(queue) qp_diag_queue_sent((queue), (queue)->uxMessagesWaiting)
+#define traceQUEUE_SEND_FROM_ISR(queue) traceQUEUE_SEND(queue)
+#else
 #define configSUPPORT_DYNAMIC_ALLOCATION       1
 #define configTOTAL_HEAP_SIZE                  (28U * 1024U)
-#define configCHECK_FOR_STACK_OVERFLOW         2
 #define configUSE_MALLOC_FAILED_HOOK           1
+#define configUSE_TICK_HOOK                    0
+#endif
+#define configCHECK_FOR_STACK_OVERFLOW         2
 #define configUSE_TRACE_FACILITY               1
 #define configRECORD_STACK_HIGH_ADDRESS        1
 #define configGENERATE_RUN_TIME_STATS          1
@@ -25,7 +37,6 @@
 #define traceTASK_SWITCHED_IN()                freertos_trace_switch_in(pxCurrentTCB->uxTCBNumber)
 
 #define configUSE_IDLE_HOOK                    0
-#define configUSE_TICK_HOOK                    0
 #define INCLUDE_vTaskDelay                     1
 #define INCLUDE_xTaskDelayUntil                1
 #define INCLUDE_uxTaskGetStackHighWaterMark    1

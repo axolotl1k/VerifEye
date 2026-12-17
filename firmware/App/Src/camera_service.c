@@ -71,9 +71,9 @@ static void check_guards(void)
     guards_ok = before && after;
 }
 
-ve_result_t camera_service_init(void)
+ve_result_t camera_service_config_begin(void)
 {
-    if (initialized && state != CAMERA_FAILED) return VE_OK;
+    if (state == CAMERA_CAPTURING || state == CAMERA_FRAME_READY) { return VE_BUSY; }
     initialized = false;
     ve_result_t status = platform_camera_capture_init();
     if (status != VE_OK)
@@ -90,12 +90,20 @@ ve_result_t camera_service_init(void)
         publish_state(CAMERA_FAILED, VE_IO_ERROR);
         return VE_IO_ERROR;
     }
-    if (!ov5640_configure_rgb565_320x240(&sensor, false))
-    {
-        sensor_diagnostic();
-        publish_state(CAMERA_FAILED, VE_IO_ERROR);
-        return VE_IO_ERROR;
-    }
+    return VE_OK;
+}
+
+bool camera_service_config_result(const ov5640_config_step_t *step, bool completed, uint8_t observed)
+{
+    if (ov5640_config_result(&sensor, step, completed, observed)) { return true; }
+    sensor_diagnostic();
+    publish_state(CAMERA_FAILED, VE_IO_ERROR);
+    return false;
+}
+
+void camera_service_config_finish(void)
+{
+    sensor.configured = true;
     g_camera_debug = (camera_debug_t){
         .schema_version = 1U,
         .buffer_address = (uint32_t)(uintptr_t)storage.data,
@@ -109,6 +117,19 @@ ve_result_t camera_service_init(void)
     prepare_guards();
     initialized = true;
     publish_state(CAMERA_IDLE, VE_NOT_READY);
+}
+
+ve_result_t camera_service_init(void)
+{
+    if (initialized && state != CAMERA_FAILED) { return VE_OK; }
+    const ve_result_t status = camera_service_config_begin();
+    if (status != VE_OK) { return status; }
+    if (!ov5640_configure_rgb565_320x240(&sensor, false)) {
+        sensor_diagnostic();
+        publish_state(CAMERA_FAILED, VE_IO_ERROR);
+        return VE_IO_ERROR;
+    }
+    camera_service_config_finish();
     return VE_OK;
 }
 
@@ -202,6 +223,11 @@ ve_result_t camera_capture_request(void)
                                                       generation);
     if (status != VE_OK) finish_capture(status);
     return status;
+}
+
+void camera_capture_cancel(void)
+{
+    if (state == CAMERA_CAPTURING) { finish_capture(VE_TIMEOUT); }
 }
 
 ve_result_t camera_frame_get(ve_frame_t *out)

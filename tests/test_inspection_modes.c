@@ -27,12 +27,12 @@ static void run_first_sort(void)
 {
     press_trigger(20U);
     TEST_ASSERT_EQUAL_UINT8(100U, app_percent);
-    TEST_ASSERT_EQUAL_UINT16(90U, app_angle);
+    TEST_ASSERT_EQUAL_UINT16(80U, app_angle);
     app_process(149U);
     TEST_ASSERT_EQUAL_UINT(0U, app_sort_writes);
     for (uint32_t now = 150U; now <= 154U; ++now) { app_process(now); }
     TEST_ASSERT_EQUAL_UINT(1U, app_sort_writes);
-    TEST_ASSERT_EQUAL_UINT16(45U, app_angle);
+    TEST_ASSERT_EQUAL_UINT16(20U, app_angle);
     TEST_ASSERT_FALSE(app_motor_enabled);
 }
 
@@ -45,10 +45,10 @@ static void manual_trigger_sorts_once_and_restores_preview_light(void)
 
     run_first_sort();
     app_process(452U);
-    TEST_ASSERT_EQUAL_UINT16(45U, app_angle);
+    TEST_ASSERT_EQUAL_UINT16(20U, app_angle);
     TEST_ASSERT_EQUAL_UINT8(100U, app_percent);
     app_process(453U);
-    TEST_ASSERT_EQUAL_UINT16(90U, app_angle);
+    TEST_ASSERT_EQUAL_UINT16(80U, app_angle);
     TEST_ASSERT_EQUAL_UINT8(37U, app_percent);
     app_process(500U);
     TEST_ASSERT_EQUAL_UINT(1U, app_sort_writes);
@@ -61,7 +61,7 @@ static void accepted_box_keeps_gate_straight(void)
     press_trigger(20U);
     for (uint32_t now = 150U; now <= 154U; ++now) { app_process(now); }
     TEST_ASSERT_EQUAL_UINT(1U, app_sort_writes);
-    TEST_ASSERT_EQUAL_UINT16(90U, app_angle);
+    TEST_ASSERT_EQUAL_UINT16(80U, app_angle);
 }
 
 static void manual_inspection_waits_for_a_fresh_task_sample(void)
@@ -90,19 +90,19 @@ static void manual_jam_keeps_light_until_trigger_recovers_with_clear_beam(void)
     run_first_sort();
     app_process(2654U);
     TEST_ASSERT_NOT_NULL(strstr(app_log, "state=FAULT mode=MANUAL error=ERR_CONVEYOR_JAM"));
-    TEST_ASSERT_EQUAL_UINT16(45U, app_angle);
+    TEST_ASSERT_EQUAL_UINT16(20U, app_angle);
     TEST_ASSERT_EQUAL_UINT8(100U, app_percent);
 
     app_button_edge(false, false, 2660U);
     app_process(2690U);
     press_trigger(2700U);
-    TEST_ASSERT_EQUAL_UINT16(45U, app_angle);
+    TEST_ASSERT_EQUAL_UINT16(20U, app_angle);
 
     app_button_edge(false, false, 2731U);
     app_process(2761U);
     app_adc_value = 1300U;
     press_trigger(2770U);
-    TEST_ASSERT_EQUAL_UINT16(90U, app_angle);
+    TEST_ASSERT_EQUAL_UINT16(80U, app_angle);
     TEST_ASSERT_EQUAL_UINT8(0U, app_percent);
     TEST_ASSERT_NOT_NULL(strstr(app_log, "state=IDLE mode=MANUAL error=NONE"));
 }
@@ -129,7 +129,7 @@ static void auto_checks_beam_only_after_normal_light_returns(void)
 
     app_adc_value = 1400U;
     app_process(322U);
-    TEST_ASSERT_EQUAL_UINT16(90U, app_angle);
+    TEST_ASSERT_EQUAL_UINT16(80U, app_angle);
     app_process(323U);
     TEST_ASSERT_EQUAL_UINT8(69U, app_percent);
     app_process(324U);
@@ -137,24 +137,24 @@ static void auto_checks_beam_only_after_normal_light_returns(void)
 
     for (uint32_t now = 325U; now <= 327U; ++now) { app_process(now); }
     TEST_ASSERT_EQUAL_UINT(1U, app_sort_writes);
-    TEST_ASSERT_EQUAL_UINT16(45U, app_angle);
+    TEST_ASSERT_EQUAL_UINT16(20U, app_angle);
     app_process(423U);
-    TEST_ASSERT_EQUAL_UINT16(45U, app_angle);
+    TEST_ASSERT_EQUAL_UINT16(20U, app_angle);
 
     app_adc_value = 4095U;
     app_process(424U);
-    TEST_ASSERT_EQUAL_UINT16(45U, app_angle);
+    TEST_ASSERT_EQUAL_UINT16(20U, app_angle);
     app_process(625U);
     TEST_ASSERT_FALSE(app_motor_enabled);
     app_process(626U);
     TEST_ASSERT_TRUE(app_motor_enabled);
-    TEST_ASSERT_EQUAL_UINT16(45U, app_angle);
+    TEST_ASSERT_EQUAL_UINT16(20U, app_angle);
     app_adc_value = 1600U;
     app_process(628U);
     app_process(925U);
-    TEST_ASSERT_EQUAL_UINT16(45U, app_angle);
+    TEST_ASSERT_EQUAL_UINT16(20U, app_angle);
     app_process(926U);
-    TEST_ASSERT_EQUAL_UINT16(90U, app_angle);
+    TEST_ASSERT_EQUAL_UINT16(80U, app_angle);
     TEST_ASSERT_TRUE(app_motor_enabled);
     TEST_ASSERT_EQUAL_UINT8(100U, app_percent);
     TEST_ASSERT_EQUAL_UINT(1U, app_sort_writes);
@@ -199,7 +199,7 @@ static void manual_stop_survives_release_and_restores_preview_light(void)
     app_process(120U);
     TEST_ASSERT_NOT_NULL(strstr(app_log, "state=FAULT mode=MANUAL error=ERR_STOP"));
     TEST_ASSERT_EQUAL_UINT8(37U, app_percent);
-    TEST_ASSERT_EQUAL_UINT16(90U, app_angle);
+    TEST_ASSERT_EQUAL_UINT16(80U, app_angle);
     strcpy(app_uart_line, "measure stop");
     app_process(121U);
     TEST_ASSERT_NOT_NULL(strstr(app_log, "name=stop_response n=1 min_us=55000 avg_us=55000 max_us=55000"));
@@ -279,7 +279,7 @@ static void tuning_applies_to_next_inspection_and_rejects_unsafe_changes(void)
     strcpy(app_uart_line, "tune jam_retry 0");
     app_process(10U);
     TEST_ASSERT_NOT_NULL(strstr(app_uart_output, "beam_confirm_ms=0 jam_retry=0"));
-    TEST_ASSERT_EQUAL_UINT16(90U, app_angle);
+    TEST_ASSERT_EQUAL_UINT16(80U, app_angle);
 
     press_trigger(20U);
     strcpy(app_uart_line, "tune gate_hold 0");

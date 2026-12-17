@@ -23,6 +23,7 @@ typedef enum {
 
 typedef enum { INS_LED_IDLE, INS_LED_BUSY, INS_LED_PASS, INS_LED_REJECT, INS_LED_FAULT } inspection_led_t;
 typedef enum { INS_PASS, INS_REJECT, INS_ERROR } inspection_outcome_t;
+enum { INS_GATE_ON_DEG = 20U, INS_GATE_OFF_DEG = 80U };
 typedef enum { INS_RGB565_LE, INS_PIXEL_UNSUPPORTED } inspection_pixel_format_t;
 
 typedef struct {
@@ -108,6 +109,14 @@ typedef struct {
     bool beam_candidate_pending, jam_retried, recovery_pending, store_pending;
 } inspection_t;
 
+typedef enum { INS_BEAM_UNCHANGED, INS_BEAM_CLEAR, INS_BEAM_BLOCKED } inspection_beam_t;
+
+inspection_config_t inspection_defaults(bool synthetic, bool live_camera);
+inspection_beam_t inspection_classify_beam(const inspection_config_t *, uint16_t raw);
+bool inspection_prediction_valid(const inspection_config_t *, const inspection_frame_t *,
+                                 const inspection_prediction_t *, bool synthetic);
+inspection_outcome_t inspection_classify_prediction(const inspection_config_t *,
+                                                    const inspection_prediction_t *);
 bool inspection_motion_config_valid(const inspection_config_t *);
 bool inspection_beam_config_valid(const inspection_config_t *);
 bool inspection_init(inspection_t *, const inspection_config_t *,

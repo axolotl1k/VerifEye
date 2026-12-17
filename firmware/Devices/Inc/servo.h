@@ -4,6 +4,9 @@
 #include <stdbool.h>
 #include <stdint.h>
 
+#define SERVO_MIN_ANGLE_DEG 0U
+#define SERVO_MAX_ANGLE_DEG 135U
+
 typedef void (*servo_set_pulse_fn)(uint16_t pulse_us);
 
 typedef struct

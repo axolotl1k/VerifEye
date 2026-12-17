@@ -413,6 +413,108 @@ static void test_littlefs_console_mutations(void)
     stopped();
 }
 
+static void test_incremental_defect_and_stream_cursors(void)
+{
+    formatted();
+    CHECK(platform_storage_mkdir("/defects") == STORAGE_OK);
+    for (size_t i = 0U; i < 560U; ++i) { data[i] = (uint8_t)i; }
+    storage_rgb565_frame_t frame = {
+        .pixels = data, .bytes = 560U, .sequence = 9U, .captured_ms = 14U,
+        .width = 10U, .height = 20U, .stride = 28U,
+    };
+    storage_defect_write_t job = {0};
+    CHECK(storage_defect_begin(&job, &frame) == STORAGE_OK);
+    CHECK(storage_defect_step(&job) == STORAGE_BUSY && job.offset == STORAGE_CHUNK_BYTES);
+    storage_defect_cancel(&job);
+    CHECK(!job.open);
+    CHECK(platform_storage_open("/defects/.pending", STORAGE_READ) == STORAGE_NOT_FOUND);
+    const char path[] = "/defects/00000009-0000000e.rgb565";
+    CHECK(platform_storage_open(path, STORAGE_READ) == STORAGE_NOT_FOUND);
+
+    CHECK(storage_defect_begin(&job, &frame) == STORAGE_OK);
+    for (unsigned i = 0U; i < 3U; ++i) { CHECK(storage_defect_step(&job) == STORAGE_BUSY); }
+    CHECK(storage_defect_step(&job) == STORAGE_OK && !job.open);
+
+    const char header[] = "VERIFEYE_RGB565_LE,1,9,14,10,20,28,560\n";
+    uint8_t bytes[32];
+    size_t count = 0U;
+    CHECK(platform_storage_open(path, STORAGE_READ) == STORAGE_OK);
+    CHECK(platform_storage_seek_read(sizeof(header) - 1U + 250U) == STORAGE_OK);
+    CHECK(platform_storage_read(bytes, sizeof(bytes), &count) == STORAGE_OK);
+    CHECK(count == sizeof(bytes) && memcmp(bytes, data + 250U, count) == 0);
+    CHECK(platform_storage_close() == STORAGE_OK);
+
+    storage_entry_t entry;
+    bool end = false;
+    CHECK(platform_storage_dir_open("/defects") == STORAGE_OK);
+    CHECK(platform_storage_dir_seek(2U) == STORAGE_OK);
+    CHECK(platform_storage_dir_next(&entry, &end) == STORAGE_OK && !end);
+    CHECK(strcmp(entry.name, "00000009-0000000e.rgb565") == 0);
+    CHECK(platform_storage_dir_close() == STORAGE_OK);
+    CHECK(platform_storage_dir_open("/defects") == STORAGE_OK);
+    CHECK(platform_storage_dir_seek(3U) == STORAGE_OK);
+    CHECK(platform_storage_dir_next(&entry, &end) == STORAGE_OK && end);
+    CHECK(platform_storage_dir_close() == STORAGE_OK);
+    stopped();
+}
+
+static void test_defect_writer_preserves_the_current_job_and_rejects_bad_frames(void)
+{
+    formatted();
+    CHECK(platform_storage_mkdir("/defects") == STORAGE_OK);
+    const storage_rgb565_frame_t frame = {
+        .pixels = data, .bytes = 8U, .sequence = 7U, .captured_ms = 20U,
+        .width = 2U, .height = 2U, .stride = 4U,
+    };
+    storage_defect_write_t job = {0};
+    CHECK(storage_defect_step(&job) == STORAGE_INVALID);
+    storage_defect_cancel(&job);
+    storage_rgb565_frame_t bad = frame;
+    bad.pixels = NULL;
+    CHECK(storage_defect_begin(&job, &bad) == STORAGE_INVALID);
+    bad = frame;
+    bad.width = 0U;
+    CHECK(storage_defect_begin(&job, &bad) == STORAGE_INVALID);
+    bad = frame;
+    bad.height = 0U;
+    CHECK(storage_defect_begin(&job, &bad) == STORAGE_INVALID);
+    bad = frame;
+    bad.bytes = 7U;
+    CHECK(storage_defect_begin(&job, &bad) == STORAGE_INVALID);
+    CHECK(platform_storage_open("/defects/.pending", STORAGE_READ) == STORAGE_NOT_FOUND);
+
+    CHECK(storage_defect_begin(&job, &frame) == STORAGE_OK);
+    storage_rgb565_frame_t next = frame;
+    next.sequence = 8U;
+    CHECK(storage_defect_begin(&job, &next) == STORAGE_INVALID);
+    CHECK(storage_defect_step(&job) == STORAGE_BUSY);
+    CHECK(storage_defect_step(&job) == STORAGE_OK);
+    CHECK(platform_storage_open("/defects/00000007-00000014.rgb565", STORAGE_READ) == STORAGE_OK);
+    CHECK(platform_storage_close() == STORAGE_OK);
+    CHECK(platform_storage_open("/defects/00000008-00000014.rgb565", STORAGE_READ) == STORAGE_NOT_FOUND);
+    stopped();
+}
+
+static void test_inspection_space_recovers_after_removing_large_file(void)
+{
+    nor_reset();
+    CHECK(w25q64_init(&flash, nor_ops()));
+    CHECK(platform_storage_init(&flash, OFFSET, 48U) == STORAGE_OK);
+    CHECK(storage_inspection_space() == STORAGE_NOT_MOUNTED);
+    CHECK(platform_storage_format_unmounted() == STORAGE_OK);
+    CHECK(platform_storage_mount() == STORAGE_OK);
+    CHECK(storage_inspection_space() == STORAGE_OK);
+    CHECK(storage_write_text("/tiny", "one small directory entry") == STORAGE_OK);
+    for (size_t i = 0U; i < 48U; ++i) { append("/previous-frame", data, sizeof(data)); }
+    CHECK(storage_inspection_space() == STORAGE_NO_SPACE);
+    CHECK(platform_storage_remove_file("/tiny") == STORAGE_OK);
+    CHECK(storage_inspection_space() == STORAGE_NO_SPACE);
+    CHECK(platform_storage_remove_file("/previous-frame") == STORAGE_OK);
+    CHECK(storage_inspection_space() == STORAGE_OK);
+    CHECK(platform_storage_unmount() == STORAGE_OK);
+    CHECK(!nor_protocol_error);
+}
+
 static void test_recovery_remount_preserves_files_and_never_provisions(void)
 {
     blank();
@@ -436,6 +538,26 @@ static void test_recovery_remount_preserves_files_and_never_provisions(void)
     CHECK(platform_storage_mounted());
     CHECK(nor_mutations == writes);
     CHECK(read_file("/logs/before.txt", out, sizeof(out)) == sizeof(expected) - 1U);
+    stopped();
+}
+
+static void test_settings_upgrade_keeps_other_calibration(void)
+{
+    formatted();
+    const uint16_t legacy[] = {
+        0x5645U, 1U, 2400U, 2000U, 0U, 1U << 3U,
+        135U, 45U, 90U, 500U, 100U, 700U, 120U, 4000U, 80U, 1U,
+    };
+    CHECK(platform_storage_open(STORAGE_SETTINGS_PATH, STORAGE_CREATE_NEW) == STORAGE_OK);
+    CHECK(platform_storage_write(legacy, sizeof(legacy)) == STORAGE_OK);
+    CHECK(platform_storage_close() == STORAGE_OK);
+    inspection_config_t loaded = {0};
+    CHECK(storage_load_settings(&loaded) == STORAGE_OK);
+    CHECK(loaded.pass_angle == 80U && loaded.reject_angle == 20U && loaded.neutral_angle == 80U);
+    CHECK(loaded.block_threshold == 2400U && loaded.clear_threshold == 2000U);
+    CHECK(loaded.allowed_markers == (1U << 3U));
+    CHECK(loaded.gate_hold_ms == 500U && loaded.motor_release_ms == 700U);
+    CHECK(loaded.jam_timeout_ms == 4000U && loaded.jam_retry_enabled);
     stopped();
 }
 
@@ -480,8 +602,12 @@ int main(void)
     test_storage_startup_policy();
     test_inspection_records_and_frames();
     test_littlefs_console_mutations();
+    test_incremental_defect_and_stream_cursors();
+    test_defect_writer_preserves_the_current_job_and_rejects_bad_frames();
+    test_inspection_space_recovers_after_removing_large_file();
     test_recovery_remount_preserves_files_and_never_provisions();
+    test_settings_upgrade_keeps_other_calibration();
     test_settings_replace_survives_power_loss();
-    puts("PASS: 11 storage test groups using real LittleFS and test-only SPI NOR");
+    puts("PASS: 15 storage test groups using real LittleFS and test-only SPI NOR");
     return 0;
 }
