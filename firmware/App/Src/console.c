@@ -1,8 +1,11 @@
 #include "console.h"
+#include "storage_work.h"
 #include "measurements.h"
+#include "platform_perf.h"
 #include "platform_uart.h"
 
 #include <inttypes.h>
+#include <stdatomic.h>
 #include <stdio.h>
 #include <string.h>
 
@@ -20,7 +23,16 @@ static bool (*flash_ready)(void);
 static bool (*set_gate)(uint16_t);
 static bool (*set_calibration_light)(uint8_t);
 static char current_dir[STORAGE_PATH_CAPACITY];
-static stream_t stream;
+static _Atomic stream_t stream;
+static atomic_bool storage_reserved, app_pending;
+static void (*wait_for_app)(void);
+static void (*wake_console)(void);
+static void (*app_operation)(void *);
+static void *app_argument;
+static bool capture_reply;
+static char pending_reply[512];
+static size_t pending_reply_bytes;
+static _Atomic(const char *) tx_failure;
 static bool listed_entry;
 static bool file_at_line_start;
 static bool format_pending;
@@ -29,15 +41,47 @@ static unsigned snapshot_columns, snapshot_rows, snapshot_row;
 
 enum { SNAPSHOT_MAX_COLUMNS = 40, SNAPSHOT_MAX_ROWS = 20 };
 
-static void report_transmit_failure(const char *check)
+static void log_transmit_failure(const char *check)
 {
     printf("[USART2 TX] status=ERROR check=%s\r\n", check);
     fflush(stdout);
 }
 
+static void report_transmit_failure(const char *check)
+{
+    if (wait_for_app == NULL) { log_transmit_failure(check); }
+    else { atomic_store(&tx_failure, check); }
+}
+
+static bool write_reply(const char *message)
+{
+    if (!capture_reply) { return platform_uart_write(message); }
+    const size_t size = strlen(message);
+    if (size > sizeof(pending_reply) - pending_reply_bytes) { return false; }
+    memcpy(pending_reply + pending_reply_bytes, message, size);
+    pending_reply_bytes += size;
+    return true;
+}
+
 static void reply(const char *message)
 {
-    if (!platform_uart_write(message)) { report_transmit_failure("console_reply"); }
+    if (!write_reply(message)) { report_transmit_failure("console_reply"); }
+}
+
+static bool call_app(void (*operation)(void *), void *argument)
+{
+    if (wait_for_app == NULL)
+    {
+        operation(argument);
+        return true;
+    }
+    app_operation = operation;
+    app_argument = argument;
+    atomic_store(&app_pending, true);
+    while (atomic_load(&app_pending)) { wait_for_app(); }
+    if (pending_reply_bytes == 0U || platform_uart_write_bytes(pending_reply, pending_reply_bytes)) { return true; }
+    report_transmit_failure("console_reply");
+    return false;
 }
 
 static void show_prompt(void)
@@ -182,8 +226,15 @@ static void finish_snapshot(const char *error)
     else if (error != NULL) { reply(error); }
 }
 
-static void start_snapshot_preview(void)
+static void close_snapshot(void *argument)
 {
+    (void)argument;
+    finish_snapshot(NULL);
+}
+
+static void start_snapshot_preview(void *argument)
+{
+    (void)argument;
     inspection_result_t status = inspection->services->frame_get(&snapshot);
     if (status == INS_BUSY || status == INS_NOT_READY) { return; }
     if (status != INS_OK)
@@ -209,7 +260,7 @@ static void start_snapshot_preview(void)
     (void)snprintf(header, sizeof(header), "snap: %u x %u RGB565%s\r\n",
                    (unsigned)snapshot.width, (unsigned)snapshot.height,
                    snapshot.synthetic ? " SIMULATED" : "");
-    if (!platform_uart_write(header))
+    if (!write_reply(header))
     {
         report_transmit_failure("snap_header");
         finish_snapshot(NULL);
@@ -243,15 +294,17 @@ static void stream_snapshot_row(void)
     if (!platform_uart_write(line))
     {
         report_transmit_failure("snap_preview");
-        finish_snapshot(NULL);
+        (void)call_app(close_snapshot, NULL);
     }
-    else if (++snapshot_row == snapshot_rows) { finish_snapshot(NULL); }
+    else if (++snapshot_row == snapshot_rows) { (void)call_app(close_snapshot, NULL); }
 }
 
 static bool internal_path(const char *path)
 {
     return strcmp(path, "/defects/.pending") == 0 ||
-           strcmp(path, "/defects/.sim-pending") == 0;
+           strcmp(path, "/defects/.sim-pending") == 0 ||
+           strcmp(path, STORAGE_SETTINGS_PATH) == 0 ||
+           strcmp(path, STORAGE_PENDING_SETTINGS_PATH) == 0;
 }
 
 static void command_path(const char *command, char *args)
@@ -332,23 +385,23 @@ static void command_remove(const char *command, char *args)
                                 platform_storage_remove_file(path));
 }
 
-static void command_format(char *args, bool armed)
+static bool command_format(char *args, bool armed, storage_result_t *status)
 {
     if (*args == '\0')
     {
         format_pending = platform_uart_write(
             "WARNING: formatting replaces all LittleFS files. Send: format confirm\r\n");
-        return;
+        return false;
     }
     if (!armed || strcmp(take_word(&args), "confirm") != 0 || *args != '\0')
     {
         reply("ERR format: send format, then format confirm\r\n");
-        return;
+        return false;
     }
-    if (!flash_ready()) { *storage_status = STORAGE_IO; }
-    else { *storage_status = storage_reformat(); }
-    if (*storage_status == STORAGE_OK) { strcpy(current_dir, "/"); }
-    result("LittleFS format", *storage_status);
+    *status = flash_ready() ? storage_reformat() : STORAGE_IO;
+    if (*status == STORAGE_OK) { strcpy(current_dir, "/"); }
+    result("LittleFS format", *status);
+    return true;
 }
 
 static bool parse_number(const char *word, unsigned maximum, unsigned *out)
@@ -366,18 +419,26 @@ static bool parse_number(const char *word, unsigned maximum, unsigned *out)
     return true;
 }
 
+static bool can_edit_settings(void)
+{
+    return !inspection->automatic && inspection->state == INS_IDLE && inspection_quiescent(inspection);
+}
+
 static void command_tune(char *args)
 {
     static const char usage[] =
         "Usage: tune\r\n"
-        "       tune <gate_hold|motor_settle|motor_release|light_settle|jam_timeout> <ms>\r\n"
+        "       tune <gate_hold|motor_settle|motor_release|light_settle|jam_timeout|beam_confirm> <ms>\r\n"
+        "       tune jam_retry <0|1>\r\n"
+        "       tune beam <block_adc> <clear_adc> [high|low]\r\n"
+        "       tune save\r\n"
         "       tune angles <pass_deg> <reject_deg> <idle_deg>\r\n";
     const char *setting = take_word(&args);
     inspection_config_t config = inspection->config;
 
     if (*setting != '\0')
     {
-        if (inspection->automatic || inspection->state != INS_IDLE || !inspection_quiescent(inspection))
+        if (!can_edit_settings())
         {
             reply("tune: requires IDLE in MANUAL\r\n");
             return;
@@ -396,40 +457,74 @@ static void command_tune(char *args)
             config.reject_angle = (uint16_t)reject;
             config.neutral_angle = (uint16_t)idle;
         }
-        else
+        else if (strcmp(setting, "beam") == 0)
         {
-            unsigned ms;
-            if (!parse_number(take_word(&args), UINT16_MAX, &ms) || *args != '\0')
+            unsigned block, clear;
+            if (!parse_number(take_word(&args), 4095U, &block) ||
+                !parse_number(take_word(&args), 4095U, &clear))
             {
                 reply(usage);
                 return;
             }
-            if (strcmp(setting, "gate_hold") == 0) { config.gate_hold_ms = ms; }
-            else if (strcmp(setting, "motor_settle") == 0) { config.motor_settle_ms = ms; }
-            else if (strcmp(setting, "motor_release") == 0) { config.motor_release_ms = ms; }
-            else if (strcmp(setting, "light_settle") == 0) { config.settle_ms = ms; }
-            else if (strcmp(setting, "jam_timeout") == 0) { config.jam_timeout_ms = ms; }
+            const char *polarity = take_word(&args);
+            if (*args != '\0' || (*polarity != '\0' && strcmp(polarity, "high") != 0 &&
+                                  strcmp(polarity, "low") != 0))
+            {
+                reply(usage);
+                return;
+            }
+            config.block_threshold = (uint16_t)block;
+            config.clear_threshold = (uint16_t)clear;
+            if (*polarity != '\0') { config.blocked_when_low = strcmp(polarity, "low") == 0; }
+            if (!inspection_beam_config_valid(&config))
+            {
+                reply("tune: OUT_OF_RANGE (high: block > clear; low: block < clear)\r\n");
+                return;
+            }
+            inspection->beam_known = false;
+            inspection->blocked = false;
+            inspection->armed = false;
+        }
+        else
+        {
+            unsigned value;
+            if (!parse_number(take_word(&args), UINT16_MAX, &value) || *args != '\0')
+            {
+                reply(usage);
+                return;
+            }
+            if (strcmp(setting, "gate_hold") == 0) { config.gate_hold_ms = value; }
+            else if (strcmp(setting, "motor_settle") == 0) { config.motor_settle_ms = value; }
+            else if (strcmp(setting, "motor_release") == 0) { config.motor_release_ms = value; }
+            else if (strcmp(setting, "light_settle") == 0) { config.settle_ms = value; }
+            else if (strcmp(setting, "jam_timeout") == 0) { config.jam_timeout_ms = value; }
+            else if (strcmp(setting, "beam_confirm") == 0) { config.beam_confirm_ms = value; }
+            else if (strcmp(setting, "jam_retry") == 0 && value <= 1U) { config.jam_retry_enabled = value != 0U; }
             else { reply(usage); return; }
         }
         if (!inspection_motion_config_valid(&config))
         {
             reply("tune: OUT_OF_RANGE (angles 45..135, distinct pass/reject; "
-                  "settle <= 1000 ms; gate_hold + motor_release < jam_timeout)\r\n");
+                  "settle and beam_confirm <= 1000 ms; gate_hold + motor_release < jam_timeout)\r\n");
             return;
         }
         inspection->config = config;
     }
 
-    char line[192];
+    char line[320];
     (void)snprintf(line, sizeof(line),
                    "tune: gate_hold_ms=%" PRIu32 " motor_settle_ms=%" PRIu32
                    " motor_release_ms=%" PRIu32 " light_settle_ms=%" PRIu32
                    " jam_timeout_ms=%" PRIu32 "\r\n"
-                   "tune: pass_deg=%u reject_deg=%u idle_deg=%u\r\n",
+                   "tune: pass_deg=%u reject_deg=%u idle_deg=%u\r\n"
+                   "tune: beam_confirm_ms=%" PRIu32 " jam_retry=%u\r\n"
+                   "tune: block_adc=%u clear_adc=%u blocked_when=%s\r\n",
                    config.gate_hold_ms, config.motor_settle_ms, config.motor_release_ms,
                    config.settle_ms, config.jam_timeout_ms,
                    (unsigned)config.pass_angle, (unsigned)config.reject_angle,
-                   (unsigned)config.neutral_angle);
+                   (unsigned)config.neutral_angle, config.beam_confirm_ms, (unsigned)config.jam_retry_enabled,
+                   (unsigned)config.block_threshold, (unsigned)config.clear_threshold,
+                   config.blocked_when_low ? "low" : "high");
     reply(line);
 }
 
@@ -463,6 +558,7 @@ static void command_snap(const char *args)
     if (*args != '\0') { reply("Usage: snap\r\n"); }
     else if (inspection->state == INS_FAULT) { reply("snap: FAULT\r\n"); }
     else if (inspection->automatic) { reply("snap: requires MANUAL\r\n"); }
+    else if (inspection_active(inspection)) { reply("snap: BUSY\r\n"); }
     else if (!inspection->services->camera_available) { reply("snap: UNAVAILABLE\r\n"); }
     else
     {
@@ -558,9 +654,9 @@ static void command_stats(char *args)
     char line[176];
     const platform_uart_stats_t counters = platform_uart_get_stats();
     (void)snprintf(line, sizeof(line), "stats: rx_overflow=%" PRIu32 " rx_dropped=%" PRIu32
-                   " rx_errors=%" PRIu32 " inspection_metrics=%s\r\n",
+                   " rx_errors=%" PRIu32 " inspection_metrics=%s rx_queue_full=%" PRIu32 "\r\n",
                    counters.overflow_lines, counters.dropped_lines, counters.rx_errors,
-                   metrics_status());
+                   metrics_status(), counters.queue_full_lines);
     reply(line);
 
     const inspection_metrics_t *metrics = &inspection->metrics;
@@ -649,17 +745,124 @@ static void command_marker(char *args)
     }
 }
 
-static bool inspection_uses_devices(const char *command)
+static bool uses_storage(const char *command)
 {
     static const char *const commands[] = {
         "ls", "cd", "cat", "mkdir", "write", "append", "mv", "rm", "rmdir",
-        "format", "gate", "snap", "storage", "light"
+        "format", "storage"
     };
     for (size_t i = 0U; i < sizeof(commands) / sizeof(commands[0]); ++i)
     {
         if (strcmp(command, commands[i]) == 0) { return true; }
     }
     return false;
+}
+
+typedef struct {
+    const char *name;
+    char *args;
+    bool format_armed;
+    bool formatted;
+    storage_result_t format_status;
+} console_command_t;
+
+static void dispatch_storage(void *argument)
+{
+    console_command_t *request = argument;
+    const char *command = request->name;
+    char *args = request->args;
+    if (strcmp(command, "ls") == 0 || strcmp(command, "cat") == 0 ||
+        strcmp(command, "cd") == 0 || strcmp(command, "mkdir") == 0)
+    {
+        command_path(command, args);
+    }
+    else if (strcmp(command, "write") == 0 || strcmp(command, "append") == 0)
+    {
+        command_write(command, args);
+    }
+    else if (strcmp(command, "mv") == 0) { command_move(args); }
+    else if (strcmp(command, "rm") == 0 || strcmp(command, "rmdir") == 0) { command_remove(command, args); }
+    else if (strcmp(command, "format") == 0)
+    {
+        request->formatted = command_format(args, request->format_armed, &request->format_status);
+    }
+    else if (strcmp(command, "storage") == 0 && strcmp(args, "test") == 0)
+    {
+        result("storage test /logs/check.txt", storage_write_check());
+    }
+}
+
+static void stream_storage(void *argument)
+{
+    (void)argument;
+    if (stream == STREAM_FILE) { stream_file(); }
+    else { stream_directory(); }
+}
+
+static void query_quiescent(void *argument) { *(bool *)argument = inspection_quiescent(inspection); }
+
+static void apply_format_status(void *argument) { *storage_status = *(const storage_result_t *)argument; }
+
+typedef struct {
+    inspection_config_t config;
+    bool ready;
+    storage_result_t status;
+} settings_save_t;
+
+static void capture_settings(void *argument)
+{
+    settings_save_t *save = argument;
+    save->ready = can_edit_settings();
+    if (save->ready) { save->config = inspection->config; }
+}
+
+static void write_settings(void *argument)
+{
+    settings_save_t *save = argument;
+    save->status = storage_save_settings(&save->config);
+}
+
+static void command_save_settings(void)
+{
+    settings_save_t save = {0};
+    atomic_store(&storage_reserved, true);
+    (void)call_app(capture_settings, &save);
+    if (save.ready && !storage_work_call(write_settings, &save)) { save.status = STORAGE_BUSY; }
+    atomic_store(&storage_reserved, false);
+
+    if (!save.ready) { reply("tune save: requires IDLE in MANUAL\r\n"); }
+    else if (save.status == STORAGE_OK) { reply("tune save: OK\r\n"); }
+    else { result("tune save", save.status); }
+}
+
+static void dispatch_app(void *argument)
+{
+    const console_command_t *request = argument;
+    const char *command = request->name;
+    char *args = request->args;
+    if (!inspection_quiescent(inspection) && (strcmp(command, "gate") == 0 ||
+        strcmp(command, "snap") == 0 || strcmp(command, "light") == 0))
+    {
+        result(command, STORAGE_BUSY);
+        return;
+    }
+#ifdef INSPECTION_SIMULATION
+    if (strcmp(command, "simulate") == 0) { command_simulate(args); }
+    else
+#endif
+    if (strcmp(command, "marker") == 0 && has_real_inference()) { command_marker(args); }
+    else if (strcmp(command, "tune") == 0) { command_tune(args); }
+    else if (strcmp(command, "gate") == 0) { command_gate(args); }
+    else if (strcmp(command, "light") == 0) { command_light(args); }
+    else if (strcmp(command, "snap") == 0) { command_snap(args); }
+    else if (strcmp(command, "status") == 0) { command_status(args); }
+    else if (strcmp(command, "stats") == 0) { command_stats(args); }
+    else if (strcmp(command, "measure") == 0) { command_measure(args); }
+    else if (strcmp(command, "tasks") == 0 && *args == '\0')
+    {
+        if (measurements_active()) { reply("tasks: finish measurement first\r\n"); }
+        else { reply(measurements_report_tasks() ? "tasks: report on USART3\r\n" : "tasks: unavailable\r\n"); }
+    }
 }
 
 static void dispatch(char *line)
@@ -670,28 +873,33 @@ static void dispatch(char *line)
     const char *command = take_word(&args);
 
     if (*command == '\0') { return; }
-    if (!inspection_quiescent(inspection) && inspection_uses_devices(command))
+    if (strcmp(command, "tune") == 0 && strcmp(args, "save") == 0) { command_save_settings(); }
+    else if (uses_storage(command))
     {
-        result(command, STORAGE_BUSY);
-        return;
+        atomic_store(&storage_reserved, true);
+        bool quiescent;
+        (void)call_app(query_quiescent, &quiescent);
+        console_command_t request = {.name = command, .args = args, .format_armed = armed};
+        if (!quiescent || !storage_work_call(dispatch_storage, &request)) { result(command, STORAGE_BUSY); }
+        if (request.formatted) { (void)call_app(apply_format_status, &request.format_status); }
+        atomic_store(&storage_reserved, false);
     }
-    if (strcmp(command, "help") == 0 && *args == '\0')
+    else if (strcmp(command, "help") == 0 && *args == '\0')
     {
         reply("help | status | pwd | cd [dir] | ls [dir] | cat <file> | mkdir <dir>\r\n"
               "write <file> <text> | append <file> <text> | mv <file> <new-path>\r\n"
               "rm confirm <file> | rmdir confirm <empty-directory> | format\r\n"
               "storage test | gate <angle> | snap | stats [reset] | echo [text] | light <0..100|on|off>\r\n"
-              "tune | tune <gate_hold|motor_settle|motor_release|light_settle|jam_timeout> <ms>\r\n"
+              "tune | tune <gate_hold|motor_settle|motor_release|light_settle|jam_timeout|beam_confirm> <ms>\r\n"
+              "tune jam_retry <0|1>\r\n"
+               "tune beam <block_adc> <clear_adc> [high|low] | tune save\r\n"
               "tune angles <pass_deg> <reject_deg> <idle_deg>\r\n"
-              "measure start <S1|S2|S3> | measure stop\r\n");
+              "measure start <S1|S2|S3> | measure stop | tasks\r\n");
 #ifdef INSPECTION_SIMULATION
         reply("simulate <pass|reject>\r\n");
 #endif
         if (has_real_inference()) { reply("marker <0..15|off>\r\n"); }
     }
-#ifdef INSPECTION_SIMULATION
-    else if (strcmp(command, "simulate") == 0) { command_simulate(args); }
-#endif
     else if (strcmp(command, "echo") == 0)
     {
         reply(args);
@@ -702,29 +910,10 @@ static void dispatch(char *line)
         reply(current_dir);
         reply("\r\n");
     }
-    else if (strcmp(command, "ls") == 0 || strcmp(command, "cat") == 0 ||
-             strcmp(command, "cd") == 0 || strcmp(command, "mkdir") == 0)
+    else
     {
-        command_path(command, args);
-    }
-    else if (strcmp(command, "write") == 0 || strcmp(command, "append") == 0)
-    {
-        command_write(command, args);
-    }
-    else if (strcmp(command, "mv") == 0) { command_move(args); }
-    else if (strcmp(command, "rm") == 0 || strcmp(command, "rmdir") == 0) { command_remove(command, args); }
-    else if (strcmp(command, "format") == 0) { command_format(args, armed); }
-    else if (strcmp(command, "marker") == 0 && has_real_inference()) { command_marker(args); }
-    else if (strcmp(command, "tune") == 0) { command_tune(args); }
-    else if (strcmp(command, "gate") == 0) { command_gate(args); }
-    else if (strcmp(command, "light") == 0) { command_light(args); }
-    else if (strcmp(command, "snap") == 0) { command_snap(args); }
-    else if (strcmp(command, "status") == 0) { command_status(args); }
-    else if (strcmp(command, "stats") == 0) { command_stats(args); }
-    else if (strcmp(command, "measure") == 0) { command_measure(args); }
-    else if (strcmp(command, "storage") == 0 && strcmp(args, "test") == 0)
-    {
-        result("storage test /logs/check.txt", storage_write_check());
+        console_command_t request = {.name = command, .args = args};
+        (void)call_app(dispatch_app, &request);
     }
 }
 
@@ -739,13 +928,14 @@ void console_init(storage_result_t *status, inspection_t *machine,
     set_calibration_light = set_light;
     strcpy(current_dir, "/");
     stream = STREAM_NONE;
+    atomic_store(&storage_reserved, false);
     format_pending = false;
     show_prompt();
 }
 
 bool console_busy(void)
 {
-    return stream != STREAM_NONE;
+    return atomic_load(&storage_reserved) || stream != STREAM_NONE;
 }
 
 bool console_snapshot_active(void)
@@ -753,25 +943,61 @@ bool console_snapshot_active(void)
     return stream == STREAM_SNAPSHOT_WAIT || stream == STREAM_SNAPSHOT_PREVIEW;
 }
 
-void console_process(void)
+void console_attach_task(void (*wait)(void), void (*wake)(void))
 {
-    if (stream == STREAM_FILE) { stream_file(); }
-    else if (stream == STREAM_DIRECTORY) { stream_directory(); }
-    else if (stream == STREAM_SNAPSHOT_WAIT) { start_snapshot_preview(); }
+    wait_for_app = wait;
+    wake_console = wake;
+    atomic_store(&app_pending, false);
+}
+
+void console_process_app(void)
+{
+    if (wait_for_app == NULL)
+    {
+        (void)console_process();
+        return;
+    }
+    const char *failure = atomic_exchange(&tx_failure, NULL);
+    if (failure != NULL) { log_transmit_failure(failure); }
+    if (atomic_load(&app_pending))
+    {
+        pending_reply_bytes = 0U;
+        capture_reply = true;
+        app_operation(app_argument);
+        capture_reply = false;
+        atomic_store(&app_pending, false);
+        wake_console();
+    }
+}
+
+bool console_process(void)
+{
+    if (inspection == NULL) { return false; }
+    const uint32_t start = platform_perf_cycles();
+    if (stream == STREAM_FILE || stream == STREAM_DIRECTORY) { (void)storage_work_call(stream_storage, NULL); }
+    else if (stream == STREAM_SNAPSHOT_WAIT)
+    {
+        if (!call_app(start_snapshot_preview, NULL) && stream == STREAM_SNAPSHOT_PREVIEW)
+        {
+            (void)call_app(close_snapshot, NULL);
+        }
+    }
     else if (stream == STREAM_SNAPSHOT_PREVIEW) { stream_snapshot_row(); }
     else
     {
         char line[PLATFORM_UART_LINE_CAPACITY];
         uint32_t received_at;
-        if (!platform_uart_read_line(line, sizeof(line), &received_at)) { return; }
+        if (!platform_uart_read_line(line, sizeof(line), &received_at)) { return false; }
         dispatch(line);
         if (stream == STREAM_NONE)
         {
             show_prompt();
-            measurements_record(MEASURE_UART_REPLY, measurements_mark() - received_at);
         }
-        return;
+        measurements_console_done(start, stream == STREAM_NONE, received_at);
+        return true;
     }
 
     if (stream == STREAM_NONE) { show_prompt(); }
+    measurements_console_done(start, false, 0U);
+    return true;
 }

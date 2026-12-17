@@ -21,5 +21,7 @@ void platform_buttons_init(platform_button_event_t *trigger,
                            platform_button_event_t *mode);
 void platform_buttons_take_events(platform_button_event_t *trigger,
                                   platform_button_event_t *mode);
+platform_button_event_t platform_buttons_peek_mode(void);
+void platform_buttons_set_mode_wakeup(void (*wakeup)(void));
 
 #endif

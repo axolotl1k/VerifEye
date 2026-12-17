@@ -2,6 +2,7 @@
 #include "flash_block.h"
 
 #include "lfs.h"
+#include <stdatomic.h>
 #include <string.h>
 
 static flash_block_t device;
@@ -11,7 +12,8 @@ static lfs_dir_t dir;
 static struct lfs_config cfg;
 static uint8_t read_cache[256], prog_cache[256], file_cache[256], lookahead[32];
 static const struct lfs_file_config file_cfg = {.buffer = file_cache};
-static bool configured, mounted, file_open, dir_open, read_only, writable;
+static bool configured, file_open, dir_open, writable;
+static atomic_bool mounted, read_only;
 
 static int bd_read(const struct lfs_config *c, lfs_block_t b, lfs_off_t off,
                    void *data, lfs_size_t size)
@@ -241,7 +243,7 @@ storage_result_t platform_storage_remove_empty_dir(const char *path)
     return remove_entry(path, LFS_TYPE_DIR);
 }
 
-storage_result_t platform_storage_publish_file(const char *pending, const char *destination)
+static storage_result_t publish_file(const char *pending, const char *destination, bool replace)
 {
     storage_result_t status = file_path_change_allowed(pending);
     if (status != STORAGE_OK) { return status; }
@@ -249,12 +251,26 @@ storage_result_t platform_storage_publish_file(const char *pending, const char *
 
     struct lfs_info info;
     int found = lfs_stat(&fs, destination, &info);
-    if (found == 0) { return STORAGE_EXISTS; }
-    if (found != LFS_ERR_NOENT) { return result(found); }
+    if (found == 0)
+    {
+        if (!replace) { return STORAGE_EXISTS; }
+        if (info.type != LFS_TYPE_REG) { return STORAGE_INVALID; }
+    }
+    else if (found != LFS_ERR_NOENT) { return result(found); }
     found = lfs_stat(&fs, pending, &info);
     if (found < 0) { return result(found); }
     if (info.type != LFS_TYPE_REG) { return STORAGE_INVALID; }
     return result(lfs_rename(&fs, pending, destination));
+}
+
+storage_result_t platform_storage_publish_file(const char *pending, const char *destination)
+{
+    return publish_file(pending, destination, false);
+}
+
+storage_result_t platform_storage_replace_file(const char *pending, const char *destination)
+{
+    return publish_file(pending, destination, true);
 }
 
 storage_result_t platform_storage_dir_open(const char *path)

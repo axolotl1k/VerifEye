@@ -439,6 +439,40 @@ static void test_recovery_remount_preserves_files_and_never_provisions(void)
     stopped();
 }
 
+static void test_settings_replace_survives_power_loss(void)
+{
+    formatted();
+    const inspection_config_t initial = {
+        .block_threshold = 2400U, .clear_threshold = 2000U, .allowed_markers = 1U << 3U,
+        .jam_retry_enabled = true, .pass_angle = 90U, .reject_angle = 45U, .neutral_angle = 95U,
+        .gate_hold_ms = 500U, .motor_settle_ms = 100U, .motor_release_ms = 700U,
+        .settle_ms = 120U, .jam_timeout_ms = 4000U, .beam_confirm_ms = 80U,
+    };
+    inspection_config_t loaded = {.capture_timeout_ms = 250U};
+    CHECK(storage_load_settings(&loaded) == STORAGE_NOT_FOUND);
+    CHECK(storage_save_settings(&initial) == STORAGE_OK);
+    stopped(); init(); CHECK(platform_storage_mount() == STORAGE_OK);
+    CHECK(storage_load_settings(&loaded) == STORAGE_OK);
+    CHECK(loaded.block_threshold == 2400U && loaded.clear_threshold == 2000U);
+    CHECK(loaded.allowed_markers == (1U << 3U) && loaded.neutral_angle == 95U);
+    CHECK(loaded.jam_timeout_ms == 4000U && loaded.capture_timeout_ms == 250U);
+
+    inspection_config_t changed = initial;
+    changed.jam_timeout_ms = 5000U;
+    nor_mutations = 0U;
+    nor_cut_at = 2U;
+    CHECK(storage_save_settings(&changed) != STORAGE_OK);
+    CHECK(nor_offline);
+    stopped(); nor_power_on(); init(); CHECK(platform_storage_mount() == STORAGE_OK);
+    CHECK(storage_load_settings(&loaded) == STORAGE_OK);
+    CHECK(loaded.jam_timeout_ms == 4000U);
+    CHECK(storage_save_settings(&changed) == STORAGE_OK);
+    stopped(); init(); CHECK(platform_storage_mount() == STORAGE_OK);
+    CHECK(storage_load_settings(&loaded) == STORAGE_OK);
+    CHECK(loaded.jam_timeout_ms == 5000U);
+    stopped();
+}
+
 int main(void)
 {
     test_block_boundaries(); test_mount_diagnosis(); test_files_and_remount();
@@ -447,6 +481,7 @@ int main(void)
     test_inspection_records_and_frames();
     test_littlefs_console_mutations();
     test_recovery_remount_preserves_files_and_never_provisions();
-    puts("PASS: 10 storage test groups using real LittleFS and test-only SPI NOR");
+    test_settings_replace_survives_power_loss();
+    puts("PASS: 11 storage test groups using real LittleFS and test-only SPI NOR");
     return 0;
 }

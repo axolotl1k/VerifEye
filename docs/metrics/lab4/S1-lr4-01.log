@@ -1,0 +1,37 @@
+MEASURE BEGIN scenario=S1 clock_hz=216000000
+MEASURE RESULT scenario=S1 elapsed_ms=30001 task_load_permille=6 adc_missed_slots=0
+MEASURE MEMORY stack_start=1200 stack_peak_boot=1200 stack_reserved=4096 heap_start=1468 heap_arena=1468 heap_peak_boot=1468
+MEASURE UART overflow_lines=0 dropped_lines=0 rx_errors=0
+MEASURE UART_QUEUE full_lines=0
+MEASURE METRIC name=loop_period n=30001 min_us=965 avg_us=999 max_us=1034
+MEASURE METRIC name=diagnostics_task n=30002 min_us=1 avg_us=1 max_us=2
+MEASURE METRIC name=adc_task n=15000 min_us=28 avg_us=29 max_us=29
+MEASURE METRIC name=buttons_task n=30002 min_us=2 avg_us=2 max_us=3
+MEASURE METRIC name=fsm_task n=30002 min_us=2 avg_us=2 max_us=3
+MEASURE METRIC name=console_task n=1 min_us=8009 avg_us=8009 max_us=8009
+MEASURE METRIC name=adc_period n=14999 min_us=1999 avg_us=1999 max_us=2000
+MEASURE METRIC name=adc_abs_jitter n=14999 min_us=0 avg_us=0 max_us=0
+MEASURE METRIC name=uart_reply n=1 min_us=8014 avg_us=8014 max_us=8014
+MEASURE METRIC name=flash_write n=0
+MEASURE METRIC name=trigger_accept n=0
+MEASURE METRIC name=stop_response n=0
+MEASURE METRIC name=beam_sample_to_inspection n=0
+MEASURE METRIC name=vsync_dma n=0
+MEASURE METRIC name=preprocess n=0
+MEASURE METRIC name=invoke n=0
+MEASURE METRIC name=inference_total n=0
+MEASURE METRIC name=box_cycle n=0
+MEASURE METRIC name=stop_systick n=0
+MEASURE RTOS CONFIG tick_hz=1000 clock_hz=216000000
+MEASURE RTOS HEAP reserved_bytes=28672 free_bytes=4056 min_free_bytes=4056 peak_used_bytes=24616
+MEASURE RTOS TASK name="VerifEye" priority=2 run_s=0.377270 load_permille=12 stack_usable_bytes=8188 stack_min_free_bytes=6820 id=6
+MEASURE RTOS TASK name="IDLE" priority=0 run_s=29.121801 load_permille=970 stack_usable_bytes=1020 stack_min_free_bytes=980 id=7
+MEASURE RTOS TASK name="ADC" priority=3 run_s=0.506772 load_permille=16 stack_usable_bytes=1020 stack_min_free_bytes=856 id=5
+MEASURE RTOS TASK name="Camera" priority=1 run_s=0.000000 load_permille=0 stack_usable_bytes=4092 stack_min_free_bytes=3988 id=1
+MEASURE RTOS TASK name="LittleFS" priority=1 run_s=0.000000 load_permille=0 stack_usable_bytes=4092 stack_min_free_bytes=3988 id=2
+MEASURE RTOS TASK name="STOP" priority=4 run_s=0.000079 load_permille=0 stack_usable_bytes=1020 stack_min_free_bytes=868 id=4
+MEASURE RTOS TASK name="UART CLI" priority=2 run_s=0.000055 load_permille=0 stack_usable_bytes=4092 stack_min_free_bytes=3400 id=3
+MEASURE RTOS METRIC name=tick_handler n=30006 min_cycles=120 avg_cycles=248 max_cycles=304
+MEASURE RTOS METRIC name=notify_to_task n=16 min_cycles=672 avg_cycles=706 max_cycles=978
+MEASURE RTOS METRIC name=mode_isr_to_task n=0
+MEASURE END scenario=S1

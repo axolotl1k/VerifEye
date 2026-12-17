@@ -1,0 +1,18 @@
+
+============================================================
+                 VerifEye - STARTUP SELF-TEST                
+============================================================
+ Camera    | status=OK    id=0x5640 check=chip_id
+ Flash     | status=OK    id=0xEF4017 check=chip_id
+ LittleFS  | status=OK check=mount_and_directories
+ Photo ADC | status=OK    check=sample
+ USART2    | status=OK    check=rx_start baud=115200
+ Servo     | status=OK    check=pwm_start target_deg=90
+------------------------------------------------------------
+ Bring-up  | status=OK
+============================================================
+
+STAT startup camera=OK flash=OK littlefs=OK servo=OK result=OK
+AI LIVE init=1 allocation=1 arena=94532 Hz=216000000 ICache=1 DCache=1 DWT=1
+CAMERA INIT result=0 sensor_error=0 reg=0x0000 expected=0x00 observed=0x00
+RTOS READY kernel=V11.2.0 tick_hz=1000

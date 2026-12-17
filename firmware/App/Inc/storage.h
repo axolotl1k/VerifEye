@@ -2,6 +2,7 @@
 #define APP_STORAGE_H
 
 #include "platform_storage.h"
+#include "inspection.h"
 
 storage_result_t storage_init(w25q64_t *flash);
 storage_result_t storage_remount(void);
@@ -11,6 +12,8 @@ storage_result_t storage_write_check(void);
 storage_result_t storage_write_text(const char *path, const char *text);
 storage_result_t storage_append_text(const char *path, const char *text);
 const char *storage_result_text(storage_result_t result);
+storage_result_t storage_load_settings(inspection_config_t *config);
+storage_result_t storage_save_settings(const inspection_config_t *config);
 
 typedef enum {
     STORAGE_SORT_PASS,
@@ -22,8 +25,12 @@ typedef enum {
 
 #ifdef INSPECTION_SIMULATION
 #define STORAGE_PENDING_DEFECT_PATH "/defects/.sim-pending"
+#define STORAGE_SETTINGS_PATH "/.sim-settings"
+#define STORAGE_PENDING_SETTINGS_PATH "/.sim-settings-pending"
 #else
 #define STORAGE_PENDING_DEFECT_PATH "/defects/.pending"
+#define STORAGE_SETTINGS_PATH "/.settings"
+#define STORAGE_PENDING_SETTINGS_PATH "/.settings-pending"
 #endif
 
 typedef struct {

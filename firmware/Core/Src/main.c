@@ -31,6 +31,7 @@
 /* USER CODE BEGIN Includes */
 
 #include "app.h"
+#include "freertos_startup.h"
 #include "platform_perf.h"
 #include "platform_uart.h"
 #include <stdio.h>
@@ -125,6 +126,8 @@ int main(void)
     }
 
     fflush(stdout);
+    freertos_start();
+    Error_Handler();
 
   /* USER CODE END 2 */
 
@@ -132,7 +135,6 @@ int main(void)
   /* USER CODE BEGIN WHILE */
     while (1)
     {
-        app_process(HAL_GetTick());
     /* USER CODE END WHILE */
 
     /* USER CODE BEGIN 3 */

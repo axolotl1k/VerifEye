@@ -38,6 +38,7 @@ storage_result_t platform_storage_close(void);
 storage_result_t platform_storage_remove_file(const char *path);
 storage_result_t platform_storage_remove_empty_dir(const char *path);
 storage_result_t platform_storage_publish_file(const char *pending, const char *destination);
+storage_result_t platform_storage_replace_file(const char *pending, const char *destination);
 storage_result_t platform_storage_dir_open(const char *path);
 storage_result_t platform_storage_dir_next(storage_entry_t *, bool *end);
 storage_result_t platform_storage_dir_close(void);

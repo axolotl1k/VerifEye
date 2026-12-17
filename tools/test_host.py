@@ -33,11 +33,14 @@ def main():
         "app": ["firmware/Devices/Src/button.c", "firmware/App/Src/app.c",
                 "firmware/App/Src/console.c", "firmware/App/Src/inspection.c",
                 "firmware/App/Src/measurements.c",
+                "firmware/App/Src/storage_work.c",
                 "firmware/App/Src/inspection_services.c",
                 "tests/test_app.c", "tests/support/app_fakes.c"],
         "inspection": ["firmware/App/Src/inspection.c", "tests/test_inspection.c"],
+        "platform_uart": ["firmware/Platform/Src/platform_uart.c", "tests/test_platform_uart.c"],
         "button_exti": ["firmware/Devices/Src/button.c",
-                        "firmware/Platform/Src/platform_buttons.c", "tests/test_button_exti.c"],
+                        "firmware/Platform/Src/platform_buttons.c",
+                        "firmware/Platform/Src/platform_motor.c", "tests/test_button_exti.c"],
     }
     groups["app_bars"] = groups["app"]
     groups["app_sim"] = [
@@ -45,7 +48,7 @@ def main():
         if source not in ("firmware/App/Src/inspection_services.c", "tests/test_app.c")
     ] + ["firmware/TestSupport/inspection_simulation.c", "tests/test_inspection_modes.c"]
     groups["camera_service"] = [
-        "firmware/App/Src/camera_service.c", "firmware/Devices/Src/ov5640.c",
+        "firmware/App/Src/camera_service.c", "firmware/App/Src/camera_work.c", "firmware/Devices/Src/ov5640.c",
         "tests/test_camera_service.c", "tests/support/camera_platform_fake.c",
         "tests/support/camera_sensor_fake.c",
     ]
@@ -75,6 +78,10 @@ def main():
                 extra += ["-DINSPECTION_SIMULATION=1"]
             if group == "platform_camera":
                 extra += ["-Itests/support/camera_hal"]
+            if group == "camera_service":
+                extra += ["-DINFERENCE_LIVE=1"]
+            if group == "platform_uart":
+                extra += ["-Itests/support/uart_hal"]
             if group == "button_exti":
                 extra += ["-Itests/support/buttons_hal"]
             subprocess.run([args.cc, *includes, *flags, *extra, "-c", source, "-o", str(obj)],

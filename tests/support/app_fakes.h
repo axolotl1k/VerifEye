@@ -4,6 +4,7 @@
 #include <stdint.h>
 #include <stddef.h>
 #include <stdio.h>
+#include "platform_rtos.h"
 #include "platform_storage.h"
 #include "camera_service.h"
 enum app_failure {
@@ -29,6 +30,9 @@ extern unsigned app_storage_remount_calls;
 extern uint16_t app_angle, app_adc_value;
 extern bool app_motor_enabled;
 extern uint32_t app_perf_ms, app_perf_cycles;
+extern platform_rtos_stats_t app_rtos_stats;
+extern platform_rtos_overhead_t app_rtos_overhead;
+extern bool app_rtos_trace_enabled;
 extern uint8_t app_percent;
 extern bool app_trigger, app_mode, app_photo_ok, app_echo_ok;
 extern char app_uart_line[128], app_uart_output[1024];

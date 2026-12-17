@@ -7,6 +7,7 @@ static inspection_services_t services;
 static inspection_input_t input;
 static inspection_result_t request_result, get_result, release_result, infer_result, store_result;
 static inspection_result_t recovery_result;
+static inspection_result_t store_completion;
 static inspection_prediction_t prediction;
 static inspection_frame_t next_frame;
 static unsigned state_changes;
@@ -69,7 +70,7 @@ static inspection_result_t recover_camera(void)
 {
     TEST_ASSERT_FALSE(borrowed);
     TEST_ASSERT_FALSE(motor_enabled);
-    TEST_ASSERT_TRUE(illuminated);
+    if (recoveries == 0U) { TEST_ASSERT_TRUE(illuminated); }
     ++recoveries;
     return recovery_result;
 }
@@ -113,6 +114,8 @@ static void state_changed(inspection_state_t state, uint32_t now, bool synthetic
 static const inspection_io_t io = {
     .light = light, .gate = gate, .motor = motor, .store = store, .indicate = indicate,
 };
+
+static inspection_result_t poll_store(void) { return store_completion; }
 
 void setUp(void)
 {
@@ -642,6 +645,91 @@ static void auto_motor_waits_for_capture_and_stops_on_jam(void)
     TEST_ASSERT_FALSE(motor_enabled);
 }
 
+static void auto_ignores_short_beam_blocks_while_running(void)
+{
+    fsm.config.beam_confirm_ms = 40U;
+    input.toggle_mode = true;
+    tick(0U);
+    input.sensor_raw = 600U;
+    tick(10U);
+    tick(49U);
+    TEST_ASSERT_TRUE(motor_enabled);
+    TEST_ASSERT_EQUAL(INS_IDLE, fsm.state);
+    input.sensor_raw = 2000U;
+    tick(50U);
+    TEST_ASSERT_EQUAL_UINT32(0U, fsm.record.sequence);
+    TEST_ASSERT_EQUAL_UINT(0U, requests);
+
+    input.sensor_raw = 600U;
+    tick(60U);
+    tick(99U);
+    TEST_ASSERT_TRUE(motor_enabled);
+    tick(100U);
+    TEST_ASSERT_FALSE(motor_enabled);
+    TEST_ASSERT_EQUAL(INS_LIGHT_PREPARE, fsm.state);
+    TEST_ASSERT_EQUAL_UINT32(60U, fsm.record.trigger_ms);
+    tick(110U);
+    TEST_ASSERT_EQUAL_UINT(1U, requests);
+}
+
+static void begin_jam_retry(void)
+{
+    fsm.config.jam_retry_enabled = true;
+    fsm.config.motor_release_ms = 300U;
+    input.toggle_mode = true;
+    tick(0U);
+    input.sensor_raw = 600U;
+    tick(1U);
+    for (uint32_t now = 11U; now <= 16U; ++now) { tick(now); }
+    TEST_ASSERT_EQUAL(INS_WAIT_CLEAR, fsm.state);
+    tick(2013U);
+    TEST_ASSERT_TRUE(motor_enabled);
+    tick(2014U);
+    TEST_ASSERT_FALSE(motor_enabled);
+}
+
+static void jam_retry_preserves_the_original_deadline(void)
+{
+    begin_jam_retry();
+    tick(2113U);
+    TEST_ASSERT_FALSE(motor_enabled);
+    tick(2114U);
+    TEST_ASSERT_TRUE(motor_enabled);
+    tick(2414U);
+    TEST_ASSERT_TRUE(motor_enabled);
+    tick(2514U);
+    TEST_ASSERT_EQUAL(INS_WAIT_CLEAR, fsm.state);
+    tick(2515U);
+    TEST_ASSERT_EQUAL(INS_ERR_CONVEYOR_JAM, fsm.error);
+    TEST_ASSERT_FALSE(motor_enabled);
+    TEST_ASSERT_EQUAL_UINT(1U, requests);
+}
+
+static void jam_retry_recovers_if_the_beam_clears(void)
+{
+    begin_jam_retry();
+    tick(2114U);
+    TEST_ASSERT_TRUE(motor_enabled);
+    input.sensor_raw = 2000U;
+    tick(2115U);
+    tick(2414U);
+    TEST_ASSERT_EQUAL(INS_IDLE, fsm.state);
+    TEST_ASSERT_EQUAL(INS_ERR_NONE, fsm.error);
+    TEST_ASSERT_TRUE(motor_enabled);
+    TEST_ASSERT_EQUAL_UINT(1U, stores);
+}
+
+static void stop_cancels_jam_retry(void)
+{
+    begin_jam_retry();
+    input.stop = true;
+    tick(2050U);
+    input.stop = false;
+    tick(2114U);
+    TEST_ASSERT_EQUAL(INS_ERR_STOP, fsm.error);
+    TEST_ASSERT_FALSE(motor_enabled);
+}
+
 static void auto_motor_requires_readiness_and_stays_off_until_stop_is_acknowledged(void)
 {
     input.storage_ready = false;
@@ -734,6 +822,150 @@ static void failed_camera_recovery_does_not_try_to_capture_again(void)
     TEST_ASSERT_FALSE(illuminated);
 }
 
+static void stop_keeps_frame_while_inference_is_busy(void)
+{
+    manual_begin();
+    tick(10U);
+    tick(11U);
+    infer_result = INS_BUSY;
+    tick(12U);
+    TEST_ASSERT_EQUAL(INS_INFER, fsm.state);
+    TEST_ASSERT_EQUAL_UINT(0U, gates);
+
+    release_result = INS_BUSY;
+    input.stop = true;
+    tick(13U);
+    TEST_ASSERT_EQUAL(INS_ERR_STOP, fsm.error);
+    input.stop = false;
+    input.acknowledge = true;
+    tick(14U);
+    TEST_ASSERT_EQUAL(INS_FAULT, fsm.state);
+    TEST_ASSERT_TRUE(borrowed);
+
+    release_result = INS_OK;
+    input.acknowledge = true;
+    tick(15U);
+    TEST_ASSERT_EQUAL(INS_IDLE, fsm.state);
+    TEST_ASSERT_FALSE(borrowed);
+    TEST_ASSERT_EQUAL(INS_ERROR, latest.outcome);
+}
+
+static void stop_drains_async_recovery_before_acknowledgment(void)
+{
+    start_auto_with_uniform_frame();
+    recovery_result = INS_BUSY;
+    tick(13U);
+    TEST_ASSERT_EQUAL(INS_CAMERA_RECOVER, fsm.state);
+    TEST_ASSERT_FALSE(borrowed);
+
+    input.stop = true;
+    tick(14U);
+    TEST_ASSERT_EQUAL(INS_ERR_STOP, fsm.error);
+    TEST_ASSERT_FALSE(inspection_quiescent(&fsm));
+    input.stop = false;
+    input.sensor_raw = 2000U;
+    input.acknowledge = true;
+    tick(15U);
+    TEST_ASSERT_EQUAL(INS_FAULT, fsm.state);
+
+    recovery_result = INS_OK;
+    input.acknowledge = true;
+    tick(16U);
+    TEST_ASSERT_EQUAL(INS_IDLE, fsm.state);
+    TEST_ASSERT_TRUE(inspection_quiescent(&fsm));
+    TEST_ASSERT_EQUAL_UINT(1U, requests);
+}
+
+static void motor_releases_one_box_while_storage_retains_the_frame(void)
+{
+    inspection_io_t async_io = io;
+    async_io.store_poll = poll_store;
+    config.gate_hold_ms = 50U;
+    config.motor_release_ms = 30U;
+    TEST_ASSERT_TRUE(inspection_init(&fsm, &config, &services, &async_io));
+    store_completion = INS_BUSY;
+    input.toggle_mode = true;
+    tick(0U);
+    input.sensor_raw = 800U;
+    tick(1U);
+    for (uint32_t now = 11U; now <= 15U; ++now) { tick(now); }
+    TEST_ASSERT_EQUAL(INS_WAIT_CLEAR, fsm.state);
+    TEST_ASSERT_TRUE(borrowed);
+    TEST_ASSERT_FALSE(motor_enabled);
+
+    tick(64U);
+    TEST_ASSERT_TRUE(motor_enabled);
+    input.sensor_raw = 1600U;
+    tick(94U);
+    TEST_ASSERT_FALSE(motor_enabled);
+    TEST_ASSERT_EQUAL_UINT16(90U, angle);
+    TEST_ASSERT_TRUE(borrowed);
+    TEST_ASSERT_EQUAL_UINT(0U, fsm.completed);
+    TEST_ASSERT_EQUAL_UINT(1U, stores);
+
+    input.sensor_raw = 800U;
+    tick(3000U);
+    TEST_ASSERT_EQUAL_UINT(1U, requests);
+    store_completion = INS_OK;
+    tick(3001U);
+    TEST_ASSERT_EQUAL(INS_IDLE, fsm.state);
+    TEST_ASSERT_FALSE(borrowed);
+    TEST_ASSERT_EQUAL_UINT(1U, fsm.completed);
+    tick(3002U);
+    TEST_ASSERT_EQUAL(INS_LIGHT_PREPARE, fsm.state);
+}
+
+static void stop_keeps_the_frame_until_the_pending_write_finishes(void)
+{
+    inspection_io_t async_io = io;
+    async_io.store_poll = poll_store;
+    TEST_ASSERT_TRUE(inspection_init(&fsm, &config, &services, &async_io));
+    store_completion = INS_BUSY;
+    to_log();
+    tick(14U);
+    input.stop = true;
+    tick(15U);
+    TEST_ASSERT_EQUAL(INS_ERR_STOP, fsm.error);
+    TEST_ASSERT_TRUE(borrowed);
+    TEST_ASSERT_FALSE(inspection_quiescent(&fsm));
+    input.stop = false;
+    input.acknowledge = true;
+    tick(16U);
+    TEST_ASSERT_EQUAL(INS_FAULT, fsm.state);
+    TEST_ASSERT_EQUAL_UINT(1U, stores);
+
+    store_completion = INS_OK;
+    input.acknowledge = true;
+    tick(17U);
+    TEST_ASSERT_EQUAL(INS_IDLE, fsm.state);
+    TEST_ASSERT_FALSE(borrowed);
+    TEST_ASSERT_EQUAL_UINT(2U, stores);
+    TEST_ASSERT_EQUAL(INS_ERR_STOP, latest.error);
+}
+
+static void jam_retry_while_a_frame_is_in_the_storage_task(void)
+{
+    inspection_io_t async_io = io;
+    async_io.store_poll = poll_store;
+    TEST_ASSERT_TRUE(inspection_init(&fsm, &config, &services, &async_io));
+    store_completion = INS_BUSY;
+    begin_jam_retry();
+    TEST_ASSERT_TRUE(borrowed);
+    tick(2114U);
+    TEST_ASSERT_TRUE(motor_enabled);
+    input.sensor_raw = 2000U;
+    tick(2414U);
+    TEST_ASSERT_EQUAL(INS_WAIT_CLEAR, fsm.state);
+    TEST_ASSERT_FALSE(motor_enabled);
+    TEST_ASSERT_TRUE(borrowed);
+
+    store_completion = INS_OK;
+    tick(2415U);
+    TEST_ASSERT_EQUAL(INS_IDLE, fsm.state);
+    TEST_ASSERT_FALSE(borrowed);
+    TEST_ASSERT_EQUAL_UINT(1U, fsm.completed);
+}
+
 int main(void)
 {
     UNITY_BEGIN();
@@ -752,9 +984,18 @@ int main(void)
     RUN_TEST(untrusted_predictions_never_move_the_gate);
     RUN_TEST(active_inspection_faults_if_storage_is_lost);
     RUN_TEST(auto_motor_waits_for_capture_and_stops_on_jam);
+    RUN_TEST(auto_ignores_short_beam_blocks_while_running);
+    RUN_TEST(jam_retry_preserves_the_original_deadline);
+    RUN_TEST(jam_retry_recovers_if_the_beam_clears);
+    RUN_TEST(stop_cancels_jam_retry);
     RUN_TEST(auto_motor_requires_readiness_and_stays_off_until_stop_is_acknowledged);
     RUN_TEST(uniform_frame_is_discarded_then_retried_after_recovery);
     RUN_TEST(second_uniform_frame_raises_camera_fault_and_keeps_motor_stopped);
     RUN_TEST(failed_camera_recovery_does_not_try_to_capture_again);
+    RUN_TEST(stop_keeps_frame_while_inference_is_busy);
+    RUN_TEST(stop_drains_async_recovery_before_acknowledgment);
+    RUN_TEST(motor_releases_one_box_while_storage_retains_the_frame);
+    RUN_TEST(stop_keeps_the_frame_until_the_pending_write_finishes);
+    RUN_TEST(jam_retry_while_a_frame_is_in_the_storage_task);
     return UNITY_END();
 }

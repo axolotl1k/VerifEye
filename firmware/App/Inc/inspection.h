@@ -65,6 +65,8 @@ typedef struct {
     bool (*gate)(uint16_t angle);
     void (*motor)(bool enabled);
     inspection_result_t (*store)(const inspection_record_t *, const inspection_frame_t *);
+    /* When present, store queues a record and store_poll reports its completion. */
+    inspection_result_t (*store_poll)(void);
     void (*indicate)(inspection_led_t);
     uint32_t (*now_ms)(void);
 } inspection_io_t;
@@ -75,12 +77,12 @@ typedef struct {
 } inspection_metrics_t;
 
 typedef struct {
-    bool sensor_calibrated, blocked_when_low;
+    bool sensor_calibrated, blocked_when_low, jam_retry_enabled;
     uint16_t block_threshold, clear_threshold, allowed_markers;
     uint16_t pass_angle, reject_angle, neutral_angle;
     int32_t min_peak_score;
     uint32_t score_scale, settle_ms, capture_timeout_ms, storage_timeout_ms, gate_hold_ms;
-    uint32_t motor_settle_ms, motor_release_ms, jam_timeout_ms;
+    uint32_t motor_settle_ms, motor_release_ms, jam_timeout_ms, beam_confirm_ms;
 } inspection_config_t;
 
 typedef struct {
@@ -99,12 +101,15 @@ typedef struct {
     inspection_frame_t frame;
     inspection_metrics_t metrics;
     uint32_t entered_ms, gate_ms, motor_resumed_ms, completed;
+    uint32_t beam_candidate_ms, jam_retry_started_ms;
     uint16_t ambient, sensor_raw;
     bool automatic, beam_known, blocked, armed, request_pending, held;
     bool light_on, gate_watch, gate_displaced, error_pending, motor_running, camera_retried;
+    bool beam_candidate_pending, jam_retried, recovery_pending, store_pending;
 } inspection_t;
 
 bool inspection_motion_config_valid(const inspection_config_t *);
+bool inspection_beam_config_valid(const inspection_config_t *);
 bool inspection_init(inspection_t *, const inspection_config_t *,
                      const inspection_services_t *, const inspection_io_t *);
 void inspection_process(inspection_t *, const inspection_input_t *, uint32_t now_ms);

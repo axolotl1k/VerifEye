@@ -3,7 +3,7 @@
 
 #if INFERENCE_LIVE
 #include "camera_service.h"
-#include "platform_inference.h"
+#include "camera_work.h"
 
 #include <stdio.h>
 
@@ -20,20 +20,21 @@ static inspection_result_t capture_result(ve_result_t result)
     }
 }
 
-static ve_frame_t borrowed;
+static void process_camera(void)
+{
+    if (!camera_work_active()) { camera_service_process(); }
+}
 
 static inspection_result_t request_capture(void)
 {
-    if (g_camera_debug.color_bars != 0U) { return INS_UNAVAILABLE; }
-    return capture_result(camera_capture_request());
+    return capture_result(camera_work_capture());
 }
 
 static inspection_result_t get_frame(inspection_frame_t *frame)
 {
     ve_frame_t ready;
-    ve_result_t result = camera_frame_get(&ready);
+    ve_result_t result = camera_work_get_frame(&ready);
     if (result != VE_OK) { return capture_result(result); }
-    borrowed = ready;
     *frame = (inspection_frame_t){
         .pixels = ready.data, .bytes = ready.size_bytes, .sequence = ready.sequence,
         .captured_ms = (uint32_t)(ready.captured_at_us / 1000U),
@@ -50,14 +51,13 @@ static inspection_result_t get_frame(inspection_frame_t *frame)
 
 static inspection_result_t release_frame(uint32_t sequence)
 {
-    ve_result_t result = camera_frame_release(sequence);
-    if (result == VE_OK) { borrowed = (ve_frame_t){0}; }
-    return capture_result(result);
+    return capture_result(camera_work_release(sequence));
 }
 
 static inspection_result_t recover_camera(void)
 {
-    const ve_result_t result = camera_service_reinitialize();
+    const ve_result_t result = camera_work_recover();
+    if (result == VE_BUSY) { return INS_BUSY; }
     printf("[CAMERA] recovery reason=UNIFORM_FRAME result=%u sensor_error=%lu\r\n",
            (unsigned)result, (unsigned long)g_camera_debug.sensor_error);
     fflush(stdout);
@@ -66,15 +66,9 @@ static inspection_result_t recover_camera(void)
 
 static inspection_result_t infer(const inspection_frame_t *frame, inspection_prediction_t *prediction)
 {
-    if (borrowed.data == NULL || borrowed.data != frame->pixels || borrowed.sequence != frame->sequence)
-    {
-        printf("[INFERENCE] seq=%lu error=FRAME_MISMATCH\r\n", (unsigned long)frame->sequence);
-        fflush(stdout);
-        return INS_IO;
-    }
-
     inference_result_t result;
-    ve_result_t status = platform_inference_run(&borrowed, &result);
+    ve_result_t status = camera_work_infer(frame->sequence, &result);
+    if (status == VE_BUSY) { return INS_BUSY; }
     if (status != VE_OK)
     {
         printf("[INFERENCE] seq=%lu error=RUN_FAILED status=%u\r\n",
@@ -107,10 +101,9 @@ const inspection_services_t *inspection_live_services_init(bool camera_ready, bo
     static inspection_services_t live_services;
     live_services = (inspection_services_t){
         .camera_available = camera_ready, .inference_available = inference_ready,
-        .camera_process = camera_service_process, .capture_request = request_capture,
+        .camera_process = process_camera, .capture_request = request_capture,
         .frame_get = get_frame, .frame_release = release_frame, .recover_camera = recover_camera, .infer = infer,
     };
-    borrowed = (ve_frame_t){0};
     return &live_services;
 }
 

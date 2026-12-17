@@ -1,8 +1,10 @@
 #include "measurements.h"
 #include "platform_perf.h"
+#include "platform_rtos.h"
 #include "platform_uart.h"
 
 #include <inttypes.h>
+#include <stdatomic.h>
 #include <stdio.h>
 
 typedef struct {
@@ -24,8 +26,81 @@ static struct {
     uint64_t task_cycles;
     uint32_t hz, start_ms, start_cycles, last_loop, last_adc, last_adc_ms, adc_missed;
     char scenario;
-    bool running, adc_seen;
+    atomic_bool running;
+    bool adc_seen;
 } run;
+
+static platform_rtos_stats_t rtos_at_start;
+
+static uint64_t task_cycles(const platform_rtos_stats_t *start, const platform_rtos_task_t *task)
+{
+    for (uint32_t i = 0U; start != NULL && i < start->count; ++i)
+    {
+        if (start->tasks[i].id == task->id) { return task->cycles - start->tasks[i].cycles; }
+    }
+    return task->cycles;
+}
+
+static void print_tasks(const char *prefix, const platform_rtos_stats_t *start, const platform_rtos_stats_t *end)
+{
+    printf("%s CONFIG tick_hz=%" PRIu32 " clock_hz=%" PRIu32 "\r\n", prefix, end->tick_hz, end->clock_hz);
+    printf("%s HEAP reserved_bytes=%" PRIu32 " free_bytes=%" PRIu32 " min_free_bytes=%" PRIu32
+           " peak_used_bytes=%" PRIu32 "\r\n",
+           prefix, end->heap_reserved, end->heap_free, end->heap_min_free, end->heap_reserved - end->heap_min_free);
+    uint64_t total = 0U;
+    for (uint32_t i = 0U; i < end->count; ++i) { total += task_cycles(start, &end->tasks[i]); }
+    for (uint32_t i = 0U; i < end->count; ++i)
+    {
+        const platform_rtos_task_t *task = &end->tasks[i];
+        const uint64_t cycles = task_cycles(start, task);
+        const uint32_t load = total == 0U ? 0U : (uint32_t)(cycles * 1000U / total);
+        const uint32_t seconds = (uint32_t)(cycles / end->clock_hz);
+        const uint32_t fraction = (uint32_t)(cycles % end->clock_hz * 1000000U / end->clock_hz);
+        printf("%s TASK name=\"%s\" priority=%" PRIu32 " run_s=%" PRIu32 ".%06" PRIu32 " load_permille=%" PRIu32
+               " stack_usable_bytes=%" PRIu32 " stack_min_free_bytes=%" PRIu32 " id=%" PRIu32 "\r\n",
+               prefix, task->name, task->priority, seconds, fraction, load,
+               task->stack_usable_bytes, task->stack_min_free_bytes, task->id);
+    }
+}
+
+bool measurements_report_tasks(void)
+{
+    platform_rtos_stats_t stats;
+    if (!platform_rtos_snapshot(&stats)) { return false; }
+    print_tasks("RTOS", NULL, &stats);
+    fflush(stdout);
+    return true;
+}
+
+static void print_overhead(const platform_rtos_overhead_t *overhead)
+{
+    static const char *const names[RTOS_TIMING_COUNT] = {
+        [RTOS_TICK_HANDLER] = "tick_handler",
+        [RTOS_NOTIFY_SWITCH] = "notify_to_task",
+        [RTOS_MODE_ISR_TO_TASK] = "mode_isr_to_task",
+    };
+    for (unsigned i = 0U; i < RTOS_TIMING_COUNT; ++i)
+    {
+        const platform_rtos_timing_stats_t *stats = &overhead->timings[i];
+        if (stats->count == 0U) { printf("MEASURE RTOS METRIC name=%s n=0\r\n", names[i]); }
+        else
+        {
+            printf("MEASURE RTOS METRIC name=%s n=%" PRIu32 " min_cycles=%" PRIu32
+                   " avg_cycles=%" PRIu32 " max_cycles=%" PRIu32 "\r\n",
+                   names[i], stats->count, stats->min_cycles,
+                   (uint32_t)(stats->sum_cycles / stats->count), stats->max_cycles);
+        }
+    }
+    if (overhead->trace_count == 0U) { return; }
+    printf("MEASURE RTOS TRACE n=%" PRIu32 " stop=%u stop_offset_cycles=%" PRIu32 "\r\n",
+           overhead->trace_count, (unsigned)overhead->trace_has_stop, overhead->stop_offset_cycles);
+    for (uint32_t i = 0U; i < overhead->trace_count; ++i)
+    {
+        const platform_rtos_trace_event_t event = platform_rtos_trace_event(i);
+        printf("MEASURE RTOS SWITCH offset_cycles=%" PRIu32 " task_id=%" PRIu32 "\r\n",
+               event.offset_cycles, event.task_id);
+    }
+}
 
 bool measurements_active(void)
 {
@@ -45,6 +120,8 @@ bool measurements_start(char scenario)
     run.adc_missed = 0U;
     run.adc_seen = false;
     run.hz = hz;
+    rtos_at_start.count = 0U;
+    if (platform_rtos_snapshot(&rtos_at_start)) { platform_rtos_measure_begin(scenario == '3'); }
     run.scenario = scenario;
     printf("MEASURE BEGIN scenario=S%c clock_hz=%" PRIu32 "\r\n", scenario, hz);
     return true;
@@ -58,6 +135,25 @@ void measurements_record(measurement_t metric, uint32_t value)
     if (value > stats->max) { stats->max = value; }
     stats->sum += value;
     ++stats->count;
+}
+
+void measurements_flash_write(uint32_t started_ms, uint32_t started_cycles, uint32_t elapsed_cycles)
+{
+    if (!run.running || started_ms - run.start_ms > INT32_MAX ||
+        (started_ms == run.start_ms && (int32_t)(started_cycles - run.start_cycles) < 0))
+    {
+        return;
+    }
+    measurements_record(MEASURE_FLASH, elapsed_cycles);
+}
+
+void measurements_console_done(uint32_t started_cycles, bool reply_complete, uint32_t received_cycles)
+{
+    const uint32_t finished = platform_perf_cycles();
+    const uint32_t lock = platform_perf_lock();
+    measurements_record(MEASURE_CLI, finished - started_cycles);
+    if (reply_complete) { measurements_record(MEASURE_UART_REPLY, finished - received_cycles); }
+    platform_perf_unlock(lock);
 }
 
 uint32_t measurements_mark(void)
@@ -112,19 +208,34 @@ uint32_t measurements_adc_start(uint32_t now_ms)
     return now;
 }
 
+uint32_t measurements_adc_end(uint32_t started)
+{
+    const uint32_t now = platform_perf_cycles();
+    /* The app sections already include any time spent preempted by ADC. */
+    measurements_record(MEASURE_ADC, now - started);
+    return now;
+}
+
 void measurements_reaction(measurement_t metric, uint32_t edge_ms, uint32_t edge_cycles)
 {
     if (!run.running) { return; }
     const uint32_t now_cycles = platform_perf_cycles();
-    const uint32_t now_ms = platform_perf_ms();
-    const uint32_t elapsed_ms = now_ms - edge_ms;
-    if (elapsed_ms > now_ms - run.start_ms ||
+    measurements_reaction_at(metric, edge_ms, edge_cycles, platform_perf_ms(), now_cycles);
+}
+
+void measurements_reaction_at(measurement_t metric, uint32_t edge_ms, uint32_t edge_cycles,
+                              uint32_t at_ms, uint32_t at_cycles)
+{
+    if (!run.running) { return; }
+    const uint32_t elapsed_ms = at_ms - edge_ms;
+    const uint32_t run_elapsed_ms = at_ms - run.start_ms;
+    if (run_elapsed_ms > INT32_MAX || elapsed_ms > run_elapsed_ms ||
         (edge_ms == run.start_ms && (int32_t)(edge_cycles - run.start_cycles) < 0) ||
         elapsed_ms >= UINT32_MAX / (run.hz / 1000U))
     {
         return;
     }
-    measurements_record(metric, now_cycles - edge_cycles);
+    measurements_record(metric, at_cycles - edge_cycles);
     if (metric == MEASURE_STOP) { measurements_record(MEASURE_STOP_SYSTICK, elapsed_ms * 1000U); }
 }
 
@@ -150,6 +261,11 @@ bool measurements_stop(void)
     const uint32_t elapsed_ms = platform_perf_ms() - run.start_ms;
     const uint64_t cycles = run.stats[MEASURE_LOOP].sum + (platform_perf_cycles() - run.last_loop);
     run.running = false;
+    platform_rtos_stats_t rtos_at_stop;
+    platform_rtos_overhead_t overhead;
+    const bool rtos_measured = rtos_at_start.count != 0U;
+    if (rtos_measured) { platform_rtos_measure_end(&overhead); }
+    const bool rtos_ready = rtos_measured && platform_rtos_snapshot(&rtos_at_stop);
     const char scenario = run.scenario;
     run.scenario = '\0';
     const platform_perf_memory_t memory = platform_perf_memory();
@@ -165,6 +281,7 @@ bool measurements_stop(void)
     printf("MEASURE UART overflow_lines=%" PRIu32 " dropped_lines=%" PRIu32 " rx_errors=%" PRIu32 "\r\n",
            uart.overflow_lines - run.initial_uart.overflow_lines,
            uart.dropped_lines - run.initial_uart.dropped_lines, uart.rx_errors - run.initial_uart.rx_errors);
+    printf("MEASURE UART_QUEUE full_lines=%" PRIu32 "\r\n", uart.queue_full_lines - run.initial_uart.queue_full_lines);
     for (unsigned i = 0; i < MEASURE_COUNT; ++i)
     {
         const samples_t *metric = &run.stats[i];
@@ -177,6 +294,8 @@ bool measurements_stop(void)
                    to_us(i, metric->max));
         }
     }
+    if (rtos_ready) { print_tasks("MEASURE RTOS", &rtos_at_start, &rtos_at_stop); }
+    if (rtos_measured) { print_overhead(&overhead); }
     printf("MEASURE END scenario=S%c\r\n", scenario);
     fflush(stdout);
     return true;

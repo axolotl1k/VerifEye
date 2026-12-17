@@ -1,0 +1,28 @@
+
+============================================================
+                 VerifEye - STARTUP SELF-TEST                
+============================================================
+ Camera    | status=OK    id=0x5640 check=chip_id
+ Flash     | status=OK    id=0xEF4017 check=chip_id
+ LittleFS  | status=OK check=mount_and_directories
+ Photo ADC | status=OK    check=sample
+ USART2    | status=OK    check=rx_start baud=115200
+ Servo     | status=OK    check=pwm_start target_deg=90
+------------------------------------------------------------
+ Bring-up  | status=OK
+============================================================
+
+STAT startup camera=OK flash=OK littlefs=OK servo=OK result=OK
+AI LIVE init=1 allocation=1 arena=94532 Hz=216000000 ICache=1 DCache=1 DWT=1
+CAMERA INIT result=0 sensor_error=0 reg=0x0000 expected=0x00 observed=0x00
+RTOS_CHECK inversion lock=mutex wait_us=12014 medium_before_high=0
+RTOS_CHECK inversion lock=binary wait_us=62018 medium_before_high=1
+RTOS_CHECK inversion lock=mutex wait_us=12012 medium_before_high=0
+RTOS_CHECK inversion lock=binary wait_us=62017 medium_before_high=1
+RTOS_CHECK inversion lock=mutex wait_us=12013 medium_before_high=0
+RTOS_CHECK inversion lock=binary wait_us=62017 medium_before_high=1
+RTOS_CHECK starvation high=blocks window_ms=120 lower_steps=60 idle_us=120186
+RTOS_CHECK starvation high=busy window_ms=120 lower_steps=0 idle_us=0
+RTOS_CHECK starvation high=blocks window_ms=120 lower_steps=60 idle_us=119645
+RTOS_CHECK starvation high=busy window_ms=120 lower_steps=0 idle_us=0
+RTOS_CHECK scheduler_done=1
